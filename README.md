@@ -52,6 +52,8 @@ It says goodbye when you press "Parar" or say "chau", and has an answer for "cal
 
 The first line of the pane always says whether it hears you: `○ APAGADO`, `◌ ABRIENDO` or `● ACTIVO`, and where your words go. While it is on, the same line stays under the prompt.
 
+The options are a list, the main one always first. Click one, or type `d` and its letter as the whole message: `dh` to talk, `dp` to stop, `do` for the other chats, then `d1` for the first of them. The codes work while the pane is open, and only those of options on screen: anything else goes where it always goes. Inside the pane (ctrl+x tab) the letter alone is enough.
+
 ## Things to say
 
 | Say | What happens |

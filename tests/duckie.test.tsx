@@ -1073,3 +1073,55 @@ test('orders name the conversation as the pane does', () => {
   expect(spokenOrder('Sigamos con la conversación')).toBe('pair')
   expect(spokenOrder('Pará la conversación')).toBeUndefined()
 })
+
+test('the options are a list with the main one first', async ($, on) => {
+  const { clock, hear } = engine(on, 'x', true)
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  const options = async () =>
+    (await ui.findAll({ type: 'Button' })).map(one => `${one.props.hotkey}: ${one.props.label}`)
+  expect(await options()).toEqual([
+    'h: Hablar',
+    'j: Trabajar juntos',
+    's: Silenciar',
+    'o: Otros chats',
+  ])
+  await ui.press({ key: 'listen' })
+  await hear({ type: 'listening' })
+  await clock.settle()
+  expect((await options())[0]).toBe('p: Parar')
+  expect(await options()).not.toContain('h: Hablar')
+  await ui.unmount()
+})
+
+test('a code typed as the whole message picks that option', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  const type = async (text: string) => {
+    const sent = await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    seen.box = sent.drop === undefined ? '' : text
+    await clock.advance(1)
+    await clock.settle()
+
+    return sent.drop
+  }
+  await $.session.start(START)
+  await clock.settle()
+  // Not on screen, or not alone: as any other message.
+  expect(await type('dp')).toBeUndefined()
+  expect(await type('do it')).toBeUndefined()
+  expect(await type('d')).toBeUndefined()
+  expect(seen.task).toEqual(['dp', 'do it', 'd'])
+
+  expect(await type('dh')).toBe('Duckie: Hablar')
+  expect(seen.told.at(-1)).toEqual({ type: 'listen', on: true })
+  expect(seen.box).toBe('')
+  await hear({ type: 'listening' })
+  expect(await type('DP')).toBe('Duckie: Parar')
+  expect(seen.told.some(one => one.type === 'listen' && !one.on)).toBe(true)
+
+  expect(await type('do')).toBe('Duckie: Otros chats')
+  expect(await type('d1')).toBe('Duckie: vamos con Pagos con tarjeta')
+  expect(seen.tabs[0]?.at(-1)).toBe('bbbbbbbb')
+  expect(seen.task.length).toBe(3)
+  expect(seen.forks).toEqual([])
+})

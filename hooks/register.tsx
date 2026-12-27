@@ -6,6 +6,8 @@ import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
 import { isGoodbye, mannersPrompt, ownManners, parseManners, PLAIN_MANNERS } from './manners'
 import type { Manners } from './manners'
+import { codeIn, optionsOf } from './options'
+import type { OptionKey } from './options'
 import { statusLine, statusOf } from './status'
 import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
@@ -1215,6 +1217,76 @@ const open = async ($: EngineInterface) => {
   void seeWaiting($)
 }
 
+/** Does one of the options, pressed in the pane or typed as a code. */
+const choose = async ($: EngineInterface, key: OptionKey) => {
+  if (key === 'stop') {
+    await leave($)
+  } else if (key === 'listen') {
+    await listen($, true)
+  } else if (key === 'pair') {
+    await pair($)
+    await listen($, true)
+  } else if (key === 'branch') {
+    await set($, { aim: 'branch' })
+  } else if (key === 'cancel') {
+    await cancel($)
+  } else if (key === 'share') {
+    await share($)
+  } else if (key === 'back') {
+    await back($)
+  } else if (key === 'up') {
+    await up($)
+  } else if (key === 'mute') {
+    await mute($)
+  } else if ((await read($, duck)).chats === null) {
+    await showChats($)
+  } else {
+    await set($, { chats: null })
+  }
+}
+
+/** What a typed code does now, by its label; undefined when it is no code. */
+const typedCode = (now: Duck, text: string): string | undefined => {
+  const code = now.isOpen ? codeIn(text) : undefined
+
+  if (code === undefined) {
+    return undefined
+  }
+
+  const [waiting] = now.waiting
+  const picked = now.chats?.[Number(code) - 1]
+
+  return (
+    optionsOf(now, settings.hasVoice).find(one => one.letter === code)?.label ??
+    (waiting && code === 'n' ? `vamos con ${waiting.name}` : undefined) ??
+    (waiting && code === 'x' ? 'aviso quitado' : undefined) ??
+    (picked ? `vamos con ${picked.name}` : undefined) ??
+    (now.chats === null ? now.points[Number(code) - 1] : undefined)
+  )
+}
+
+const runCode = async ($: EngineInterface, text: string) => {
+  await clearBox($, text)
+  const now = await read($, duck)
+  const code = codeIn(text)
+  const option = optionsOf(now, settings.hasVoice).find(one => one.letter === code)
+  const [waiting] = now.waiting
+  const picked = now.chats?.[Number(code) - 1]
+  const point = now.points[Number(code) - 1]
+
+  if (option) {
+    await choose($, option.key)
+  } else if (waiting && code === 'n') {
+    await goTo($, waiting)
+  } else if (waiting && code === 'x') {
+    await dismiss($, waiting)
+  } else if (picked) {
+    await goTo($, picked)
+  } else if (point && now.chats === null) {
+    await ask($, `Explícame este punto: ${point}`)
+  }
+}
+
 export const register: Register = (on, options) => {
   settings = settingsFrom(options)
   manners = settings.hasOwnPhrases ? ownManners(options) : PLAIN_MANNERS
@@ -1372,6 +1444,17 @@ export const register: Register = (on, options) => {
     // An attached background session may not attest the person's Enter.
     const isPerson =
       kind === 'composer' || kind === 'bridge' || kind === 'unclassified'
+    const chosen =
+      isPerson && !e.command && !e.isMeta && !e.attachments?.length
+        ? typedCode(now, e.text)
+        : undefined
+
+    if (chosen !== undefined) {
+      $.clock.after(0, () => void runCode($, e.text))
+
+      return { drop: `${name}: ${chosen}` }
+    }
+
     const isForDuck =
       isPerson && !e.command && !e.isMeta && now.isListening && now.aim === 'branch'
 
@@ -1586,89 +1669,23 @@ export const register: Register = (on, options) => {
           </Box>
         )}
 
-        <Box gap={1} flexWrap="wrap">
-          {!now.isListening && (
-            <Button
-              key="listen"
-              hotkey="h"
-              label="Hablar"
-              onPress={() => listen($, true)}
-            />
-          )}
-          {now.aim === 'branch' ? (
-            <Button
-              key="pair"
-              hotkey="j"
-              label="Trabajar juntos"
-              onPress={async () => {
-                await pair($)
-                await listen($, true)
-              }}
-            />
-          ) : (
-            <Button
-              key="branch"
-              hotkey="d"
-              label="Duda aparte"
-              onPress={() => set($, { aim: 'branch' })}
-            />
-          )}
-          {now.isPairing && now.isWorking && (
-            <Button
-              key="cancel"
-              hotkey="c"
-              label="Cancelar tarea"
-              onPress={() => cancel($)}
-            />
-          )}
-          {(now.isListening || now.isSpeaking) && (
-            <Button
-              key="stop"
-              hotkey="p"
-              label="Parar"
-              onPress={() => leave($)}
-            />
-          )}
-          {last && (
-            <Button key="up" hotkey="a" label="Atrás" onPress={() => up($)} />
-          )}
-          {last && (
-            <Button
-              key="share"
-              hotkey="l"
-              label="Llevar a la conversación"
-              onPress={() => share($)}
-            />
-          )}
-          {(last || now.isListening) && (
-            <Button
-              key="back"
-              hotkey="t"
-              label="Volver a la conversación"
-              onPress={() => back($)}
-            />
-          )}
-          {hasVoice && (
-            <Button
-              key="mute"
-              hotkey="s"
-              label={now.isMuted ? 'Activar voz' : 'Silenciar'}
-              onPress={() => mute($)}
-            />
-          )}
-          <Button
-            key="chats"
-            hotkey="o"
-            label={now.chats === null ? 'Otros chats' : 'Ocultar chats'}
-            onPress={() => (now.chats === null ? showChats($) : set($, { chats: null }))}
-          />
+        <Box flexDirection="column">
+          {optionsOf(now, hasVoice).map(({ key, letter, label }) => (
+            <Button key={key} hotkey={letter} plain label={label} onPress={() => choose($, key)} />
+          ))}
+          <Text dimColor>
+            {e.props.isFocused
+              ? 'Pulsa la letra de una opción'
+              : 'Clic, o escribe d y la letra: dh, dj, do…'}
+          </Text>
         </Box>
         {now.chats !== null && (
           <Box flexDirection="column">
             <Text bold>{now.chats.length === 0 ? 'No hay otros chats' : 'Ir a otro chat'}</Text>
-            {now.chats.map(chat => (
+            {now.chats.map((chat, i) => (
               <Button
                 key={`chat-${chat.id}`}
+                hotkey={String(i + 1)}
                 plain
                 label={[chat.name, chat.folder, CHAT_STATE[chat.state]]
                   .filter((part, i, all) => part !== '' && all.indexOf(part) === i)
