@@ -31,6 +31,7 @@ import {
   summaryPrompt,
 } from './text'
 import type { Detail } from './text'
+import { beforeWait } from './wait'
 
 const PANE = 'duckie'
 // A light request carries only what it needs, never the conversation. The cap
@@ -85,7 +86,11 @@ const tick = atom({ plugin: 'duckie', key: 'tick' } as const, 0)
 const wave = atom({ plugin: 'duckie', key: 'wave' } as const, [] as number[])
 // What is being said right now, before the pause that ends it.
 const live = atom({ plugin: 'duckie', key: 'live' } as const, '')
+// Seconds until what was said goes, and whether they asked for more time.
+const count = atom({ plugin: 'duckie', key: 'count' } as const, { left: 0, isHeld: false })
 const WAVE_KEPT = 4
+// Asked to wait, the pause that sends is this many times longer.
+const HELD_TIMES = 3
 const FRAME_MS = 350
 const UNSPOKEN_MS = 6000
 const MANNERS = 'manners'
@@ -216,6 +221,11 @@ let lastSaid = ''
 let frames: { cancel: () => void } | undefined
 let frame = 0
 let sending: { cancel: () => void } | undefined
+let counting: { cancel: () => void } | undefined
+// They asked for time to think: longer pauses until what they say has gone.
+let isHeld = false
+// Asked on the side before that, and not answered yet.
+let heldQuestion = ''
 let lastSend = 0
 let micNote: Promise<void> = Promise.resolve()
 let micNoted = 0
@@ -465,7 +475,7 @@ const obey = async ($: EngineInterface, news: News) => {
     }
   } else if (news.type === 'hearing') {
     // Still talking: what they said so far waits for the rest.
-    sending?.cancel()
+    await stopCount($)
     await set($, { ears: 'hearing' })
   } else if (news.type === 'heard' && news.text) {
     const { text } = news
@@ -646,6 +656,13 @@ const follow = async ($: EngineInterface, text: string) => {
 
   const { aim, branch, draft, isPairing, report } = await read($, duck)
   const order = spokenOrder(text)
+  const before = beforeWait(text, draft !== '')
+
+  if (before !== undefined) {
+    await hold($, before)
+
+    return
+  }
 
   // In a side talk "tell me more" is about the talk: it goes on as a question.
   if (isDetail(order) && branch.length === 0 && report !== '') {
@@ -703,9 +720,27 @@ const gather = async ($: EngineInterface, text: string) => {
   await waitToSend($)
 }
 
+/** Gives them time to think, with `before` said ahead of asking for it. */
+const hold = async ($: EngineInterface, before: string) => {
+  const { aim, draft } = await read($, duck)
+  isHeld = true
+
+  if (aim === 'task') {
+    await set($, { draft: `${draft} ${before}`.trim() })
+  } else {
+    heldQuestion = `${heldQuestion} ${pending} ${before}`.trim()
+    forget()
+    await set($, { isThinking: false })
+  }
+
+  await say($, linesIn(language).takeYourTime)
+  await waitToSend($)
+}
+
 /** From here on, what the person says goes to the task. */
 const pair = async ($: EngineInterface) => {
   forget()
+  await release($)
   await hush($)
   await set($, {
     aim: 'task',
@@ -757,7 +792,7 @@ const send = async (
 
 /** Sends what was dictated, as one message. */
 const sendDraft = async ($: EngineInterface, isTold = true) => {
-  sending?.cancel()
+  await release($)
   const { draft } = await read($, duck)
 
   if (draft !== '') {
@@ -769,16 +804,39 @@ const sendDraft = async ($: EngineInterface, isTold = true) => {
 
 /** A pause may be just to think, so the words go only after a longer one. */
 const waitToSend = async ($: EngineInterface) => {
-  sending?.cancel()
+  await stopCount($)
+  const { draft } = await read($, duck)
 
-  if ((await read($, duck)).draft !== '') {
-    sending = $.clock.after(settings.sendPause, () => void sendDraft($))
+  if (draft === '' && heldQuestion === '') {
+    return
   }
+
+  const pause = settings.sendPause * (isHeld ? HELD_TIMES : 1)
+  sending?.cancel()
+  sending = $.clock.after(pause, () => void (draft === '' ? ask($, '') : sendDraft($)))
+  counting?.cancel()
+  counting = $.clock.every(1000, () => {
+    void update($, count, now => ({ ...now, left: Math.max(1, now.left - 1) }))
+  })
+  await update($, count, () => ({ left: Math.ceil(pause / 1000), isHeld }))
+}
+
+const stopCount = async ($: EngineInterface) => {
+  sending?.cancel()
+  counting?.cancel()
+  await update($, count, () => ({ left: 0, isHeld }))
+}
+
+/** What they said has gone, or will not go: pauses are as usual again. */
+const release = async ($: EngineInterface) => {
+  isHeld = false
+  heldQuestion = ''
+  await stopCount($)
 }
 
 /** Moves the words to the prompt, where they wait for the person to send them. */
 const editByHand = async ($: EngineInterface) => {
-  sending?.cancel()
+  await release($)
   const { draft } = await read($, duck)
 
   if (draft !== '') {
@@ -789,7 +847,7 @@ const editByHand = async ($: EngineInterface) => {
 }
 
 const discard = async ($: EngineInterface) => {
-  sending?.cancel()
+  await release($)
   await set($, { draft: '' })
   await say($, linesIn(language).discarded)
 }
@@ -1069,7 +1127,7 @@ const deafen = async ($: EngineInterface) => {
     await tell($, { type: 'listen', on: false })
   }
 
-  sending?.cancel()
+  await release($)
   await update($, live, () => '')
   const { draft } = await read($, duck)
   await set($, {
@@ -1271,8 +1329,9 @@ const summarize = async ($: EngineInterface, detail: Detail = settings.detail) =
 }
 
 const ask = async ($: EngineInterface, said: string) => {
-  const question = `${pending} ${said}`.trim()
+  const question = `${heldQuestion} ${pending} ${said}`.trim()
   forget()
+  await release($)
   pending = question
   asking = new AbortController()
   const { signal } = asking
@@ -1570,6 +1629,7 @@ export const register: Register = (on, options) => {
       problem: before.isListening ? RELOADED : '',
     })
     await update($, live, () => '')
+    await release($)
 
     if (before.draft !== '') {
       await $.prompt.fill({ text: before.draft, mode: 'append' })
@@ -1731,7 +1791,7 @@ export const register: Register = (on, options) => {
 
     return {
       drop:
-        spokenOrder(e.text) === undefined
+        spokenOrder(e.text) === undefined && beforeWait(e.text) === undefined
           ? `${name} answers on the side; the current conversation does not see it.`
           : `${name} is on it.`,
     }
@@ -1841,6 +1901,7 @@ export const register: Register = (on, options) => {
     const trail = ['Current conversation', ...now.branch.map(one => short(one.question, 18))]
     const mood = moodOf(now)
     const status = statusOf(now, name)
+    const { left, isHeld: hasTime } = await read($, count)
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -1905,7 +1966,9 @@ export const register: Register = (on, options) => {
         {now.isListening && now.aim === 'task' && now.draft === '' && (await read($, live)) === '' && (
           <Box gap={1}>
             <Box mono><Text dimColor>{drawNest(0)}</Text></Box>
-            <Text dimColor>Empty: what you say gathers here</Text>
+            <Text dimColor>
+              {hasTime ? 'Take your time: I wait for your words' : 'Empty: what you say gathers here'}
+            </Text>
           </Box>
         )}
 
@@ -1923,10 +1986,18 @@ export const register: Register = (on, options) => {
               {now.draft.length > 300 ? `…${now.draft.slice(-300)}` : now.draft}
               {(await read($, live)) !== '' && <Text dimColor> {await read($, live)}…</Text>}
             </Text>
-            <Text dimColor>
-              I send it after {settings.sendPause / 1000} s of silence, or say "send it"
-            </Text>
+            {left === 0 && (
+              <Text dimColor>
+                I send it after {(settings.sendPause * (hasTime ? HELD_TIMES : 1)) / 1000} s of silence, or say "send it"
+              </Text>
+            )}
           </Box>
+        )}
+
+        {left > 0 && (
+          <Text color={hasTime ? 'warning' : undefined} dimColor={!hasTime}>
+            {now.draft === '' ? 'I answer' : 'I send it'} in {left} s. Go on, or say "wait" for {hasTime ? 'the full time again' : 'more time'}
+          </Text>
         )}
 
         {now.aim === 'task' && now.sent !== '' && (

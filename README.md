@@ -103,6 +103,8 @@ The bars follow your voice while the microphone is open, in any talk: they move 
 
 Take your time: pauses do not cut what you say. The pane shows your words as they come, under "Not sent yet", and they go to Claude as one message after 4 seconds of silence ("Pause before it sends" in `/config`), or at once when you say "send it". "Forget it" throws them away. If you close the microphone first, they wait in the prompt, not sent.
 
+Need to think? Say "wait for me", "hold on" or "let me think" ("esperame", "dame un segundo", "dejame pensar"), alone or at the end of what you say. The pause becomes three times longer until those words go, 12 seconds by default. The pane counts down the seconds left; say it again to start the count over, or say nothing and they are sent. While there are words not sent yet, a plain "stop" does the same; with none, it closes the microphone as always. In a side talk, the duck holds its answer in the same way. The short forms work in Portuguese, French, Italian and German too.
+
 Your words are written while you speak, so you see at once what the duck understood. The last ones may still change until you pause. If one is wrong, say so before it is sent:
 
 | Say | In Spanish | What it does |
@@ -131,6 +133,7 @@ Then the pane tells you where they are:
 | "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. It may be part of a longer sentence. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
 | "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "send it", "forget it" | "mandalo", "olvidalo" | While working together: sends what you have said, or throws it away |
+| "wait for me", "let me think" | "esperame", "dejame pensar" | Gives you three times the pause before your words go |
 | "sum it up", "give me more details", "give me the points", "tell me everything" | "resumilo", "dame más detalle", "dame los puntos", "contame todo" | Tells the last reply again, at that level. In a side talk these are questions like any other |
 | "stop the task", "cancel that" | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "close the microphone" | "cerrá el micrófono" | Stops talking and listening |

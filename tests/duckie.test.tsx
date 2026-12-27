@@ -10,6 +10,7 @@ import type { Mood } from '../hooks/art'
 import { isGoodbye, parseManners } from '../hooks/manners'
 
 import { findChats, parseChats, spokenChat } from '../hooks/chats'
+import { beforeWait } from '../hooks/wait'
 import {
   mayNeedAll,
   parsePoints,
@@ -1488,4 +1489,106 @@ test('what is not sent yet can be cut or fixed by hand', async ($, on) => {
   expect(seen.drafts).toEqual(['Revisá el login.'])
   expect(seen.task).toEqual([])
   await ui.unmount()
+})
+
+test('asking for time is told from words that only mention waiting', () => {
+  for (const text of [
+    'Espérame.',
+    'No, no. Espérame, espérame. Eférame. Espera. Entonces. Eh. Justamente. Eh.',
+    'Dame un segundo',
+    'Dejame pensar',
+    'Wait for me',
+    'Hold on a second.',
+    "I'm still thinking",
+    'Attends',
+    'Warte mal',
+  ]) {
+    expect(beforeWait(text)).toBe('')
+  }
+
+  expect(beforeWait('Quiero un botón rojo, espérame')).toBe('Quiero un botón rojo')
+  expect(beforeWait('Add a button. Wait.')).toBe('Add a button.')
+  for (const text of [
+    'Espera a que termine el login',
+    'Agregá un tiempo de espera',
+    'Wait for the server to start',
+    'Quiero que la espera dure más',
+    'No',
+    'Stop',
+  ]) {
+    expect(beforeWait(text)).toBeUndefined()
+  }
+  // With words not sent yet, stopping is about them.
+  expect(beforeWait('Stop', true)).toBe('')
+  expect(beforeWait('Pará la tarea', true)).toBeUndefined()
+})
+
+test('asked to wait, it triples the pause, counts down, and starts again if told', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'x')
+  const ui = await $.ui.mount(PANE)
+  const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  const wait = async (ms: number) => {
+    await clock.advance(ms)
+    await clock.settle()
+  }
+  await say('Trabajemos juntos')
+  await say('Quiero un botón')
+  expect(await shows(/I send it in 4 s/)).toBe(true)
+  await say('Espérame')
+  expect(seen.told.findLast(one => one.type === 'say')?.text).toBe('Take your time.')
+  expect(await shows(/I send it in 12 s/)).toBe(true)
+  await wait(5000)
+  expect(await shows(/I send it in 7 s/)).toBe(true)
+  await say('Stop')
+  await wait(11_000)
+  expect(seen.task).toEqual([])
+  // Someone still thinking talks in bits: the longer pause lasts until it goes.
+  await say('que sea rojo')
+  await wait(11_000)
+  expect(seen.task).toEqual([])
+  await wait(1000)
+  expect(seen.task.length).toBe(1)
+  expect(seen.task[0]).toMatch(/^Quiero un botón que sea rojo\n/)
+
+  await say('Y otro azul')
+  await wait(4000)
+  expect(seen.task[1]).toBe('Y otro azul')
+  await ui.unmount()
+})
+
+test('asked to wait before anything is said, it sends nothing', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  await say('Espérame')
+  await clock.advance(60_000)
+  await clock.settle()
+  expect(seen.task).toEqual([])
+  await say('Agregá un test')
+  await clock.advance(11_000)
+  await clock.settle()
+  expect(seen.task).toEqual([])
+  await clock.advance(1000)
+  await clock.settle()
+  expect(seen.task.length).toBe(1)
+})
+
+test('in a side talk waiting is no question, and what was said is answered after', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'Es un doble.')
+  await say('Espérame')
+  await clock.advance(20_000)
+  await clock.settle()
+  expect(seen.forks).toEqual([])
+  await say('¿Qué es un mock? Espérame')
+  expect(seen.forks).toEqual([])
+  await clock.advance(12_000)
+  await clock.settle()
+  expect(seen.forks.length).toBe(1)
+  expect(seen.forks[0]).toMatch(/They now ask:\n¿Qué es un mock\?$/)
+})
+
+test('stop with nothing waiting to be sent still closes the microphone', async ($, on) => {
+  const { seen, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  await say('Stop')
+  expect(seen.told.some(one => one.type === 'listen' && one.on === false)).toBe(true)
 })

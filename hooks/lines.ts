@@ -27,6 +27,8 @@ export type Lines = {
   discarded: string
   fixed: string
   dropped: string
+  /** They asked for time to think. */
+  takeYourTime: string
 }
 
 export const ENGLISH: Lines = {
@@ -57,6 +59,7 @@ export const ENGLISH: Lines = {
   discarded: 'Okay, forgotten.',
   fixed: 'Fixed.',
   dropped: 'I took out the last part.',
+  takeYourTime: 'Take your time.',
 }
 
 const SPANISH: Lines = {
@@ -87,6 +90,7 @@ const SPANISH: Lines = {
   discarded: 'Listo, olvidado.',
   fixed: 'Corregido.',
   dropped: 'Saqué lo último.',
+  takeYourTime: 'Dale, pensalo tranquilo.',
 }
 
 const OWN: Readonly<Record<string, Lines>> = { en: ENGLISH, es: SPANISH }

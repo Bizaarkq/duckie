@@ -67,6 +67,13 @@ export type Duck = {
 
 declare module 'claude-code' {
   interface PluginState {
-    duckie: { duck: Shaped<Duck>; tick: number; wave: number[]; live: string }
+    duckie: {
+      duck: Shaped<Duck>
+      tick: number
+      wave: number[]
+      live: string
+      /** Seconds until what was said goes, 0 while nothing counts down. */
+      count: { left: number; isHeld: boolean }
+    }
   }
 }
