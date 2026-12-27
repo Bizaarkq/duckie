@@ -43,7 +43,7 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 | `/duckie mute` | Turns the voice off or on |
 | `/duckie stop` | Stops talking and listening, and keeps the side talk |
 
-There is nothing to press: it answers when you pause. Talk over it to interrupt it.
+It greets you when the microphone is open: talk from then on. There is nothing to press: it answers when you pause. Talk over it to interrupt it.
 
 ## Things to say
 

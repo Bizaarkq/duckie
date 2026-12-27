@@ -62,6 +62,7 @@ const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
 const tick = atom({ plugin: 'duckie', key: 'tick' } as const, 0)
 const FRAME_MS = 350
 const UNSPOKEN_MS = 6000
+const GREETING = '¡Hola! Te escucho.'
 // How a duck calls another: a note in the store both read.
 const CALL = 'call'
 const CALL_CHECK_MS = 1000
@@ -158,6 +159,8 @@ let helper: Helper | undefined
 let isHelperMissing = false
 let voiceName = ''
 let language = 'es'
+// The person just opened the microphone and waits to hear it is ready.
+let isGreetingDue = false
 // Where this duck works, to tell it from those of other sessions.
 let place = ''
 let sessionId = ''
@@ -310,7 +313,23 @@ const obey = async ($: EngineInterface, news: News) => {
   }
 
   if (news.type === 'listening' || news.type === 'quiet') {
+    const { isListening, isSpeaking } = await read($, duck)
+
+    // Closed while it was opening.
+    if (!isListening) {
+      return
+    }
+
     await set($, { ears: 'on' })
+
+    // Said once the microphone is open, so it means "you can talk now".
+    if (news.type === 'listening' && isGreetingDue) {
+      isGreetingDue = false
+
+      if (!isSpeaking) {
+        await say($, GREETING)
+      }
+    }
   } else if (news.type === 'hearing') {
     await set($, { ears: 'hearing' })
   } else if (news.type === 'heard' && news.text) {
@@ -800,13 +819,15 @@ const say = async (
   await speak($, mine, text, true)
 }
 
-const listen = async ($: EngineInterface) => {
+/** With `greets`, the person hears a greeting when the microphone is ready. */
+const listen = async ($: EngineInterface, greets = false) => {
   await set($, { isListening: true, problem: '' })
 
   if ((await read($, duck)).ears !== 'off') {
     return
   }
 
+  isGreetingDue = greets
   await set($, { ears: 'loading' })
 
   if (!(await tell($, { type: 'listen', on: true }))) {
@@ -815,6 +836,8 @@ const listen = async ($: EngineInterface) => {
 }
 
 const deafen = async ($: EngineInterface) => {
+  isGreetingDue = false
+
   if (helper !== undefined) {
     await tell($, { type: 'listen', on: false })
   }
@@ -1198,17 +1221,20 @@ export const register: Register = (on, options) => {
       return told(`${name} está resumiendo.`)
     }
 
-    void listen($)
-
     if (args === 'together') {
       await pair($)
+      void listen($, true)
 
       return told(
         `Lo que digas va a la tarea. Di "tengo una duda" para preguntar aparte y "cerrá el micrófono" para terminar.`,
       )
     }
 
-    if (args !== '') {
+    if (args === '') {
+      void listen($, true)
+    } else {
+      // The answer itself tells them it is there.
+      void listen($)
       $.clock.after(0, () => void ask($, args))
     }
 
@@ -1439,7 +1465,7 @@ export const register: Register = (on, options) => {
               key="listen"
               hotkey="h"
               label="Hablar"
-              onPress={() => listen($)}
+              onPress={() => listen($, true)}
             />
           )}
           {now.aim === 'branch' ? (
@@ -1448,8 +1474,8 @@ export const register: Register = (on, options) => {
               hotkey="j"
               label="Trabajar juntos"
               onPress={async () => {
-                await listen($)
                 await pair($)
+                await listen($, true)
               }}
             />
           ) : (

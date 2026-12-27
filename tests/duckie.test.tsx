@@ -303,7 +303,7 @@ test('a conversation flows by voice, with nothing typed', async ($, on) => {
   await hear({ type: 'heard', text: '¿Qué es una firma?' })
   await clock.settle()
   const said = seen.told.filter(one => one.type === 'say')
-  expect(said.map(one => one.text)).toEqual(['Un sello.', 'Lo firma el servidor.'])
+  expect(said.map(one => one.text)).toEqual(['¡Hola! Te escucho.', 'Un sello.', 'Lo firma el servidor.'])
 
   await hear({ type: 'heard', text: '¿Y quién la revisa?' })
   await clock.settle()
@@ -805,4 +805,43 @@ test('a voice kept by an earlier version still counts', async ($, on) => {
 test('a setting changed after the command wins', async ($, on) => {
   const kept = { name: 'kokoro-alex', setting: 'kokoro-dora' }
   expect(await voiceWith($, on, kept)).toMatch(/Voz actual: automática/)
+})
+
+test('the duck greets once the microphone is open, and only then', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  const said = () => seen.told.filter(one => one.type === 'say').map(one => one.text)
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'listen' })
+  await clock.settle()
+  expect(said()).toEqual([])
+
+  await hear({ type: 'listening' })
+  await clock.settle()
+  expect(said()).toEqual(['¡Hola! Te escucho.'])
+
+  // The helper says it again when it recovers the microphone by itself.
+  await hear({ type: 'listening' })
+  await clock.settle()
+  expect(said().length).toBe(1)
+  await ui.unmount()
+})
+
+test('working together greets too, and closing first leaves it unsaid', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  const said = () => seen.told.filter(one => one.type === 'say').length
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'together' })
+  await clock.settle()
+  await $.command.run({ ...COMMAND, args: 'stop' })
+  await hear({ type: 'listening' })
+  await clock.settle()
+  expect(said()).toBe(0)
+
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'pair' })
+  await hear({ type: 'listening' })
+  await clock.settle()
+  expect(said()).toBe(1)
+  await ui.unmount()
 })
