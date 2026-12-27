@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -43,31 +43,31 @@
     "greeting": {
       "type": "string",
       "title": "Greeting",
-      "description": "With custom phrases: said when the microphone opens.",
-      "default": "¡Hola! Te escucho."
+      "description": "With custom phrases: said when the microphone opens. Empty says a plain one in your language.",
+      "default": ""
     },
     "farewell": {
       "type": "string",
       "title": "Farewell",
-      "description": "With custom phrases: said when you close the talk.",
-      "default": "¡Hasta luego! Aquí estaré."
+      "description": "With custom phrases: said when you close the talk. Empty says a plain one in your language.",
+      "default": ""
     },
     "quiet": {
       "type": "string",
       "title": "When told to be quiet",
-      "description": "With custom phrases: said when you tell it to shut up, before it does.",
-      "default": "Bueno, cierro el pico."
+      "description": "With custom phrases: said when you tell it to shut up, before it does. Empty says a plain one in your language.",
+      "default": ""
     },
     "muted": {
       "type": "string",
       "title": "When told to go mute",
-      "description": "With custom phrases: its last words aloud before it goes on in writing.",
-      "default": "Ok, tranquilo, viejo."
+      "description": "With custom phrases: its last words aloud before it goes on in writing. Empty says a plain one in your language.",
+      "default": ""
     },
     "language": {
       "type": "string",
       "title": "Voice language",
-      "description": "Such as es, en or French. Empty uses Claude's own language setting, or Spanish when it has none.",
+      "description": "Such as es, en or French. Empty uses Claude's own language setting, or English when it has none. The pane is always in English.",
       "default": ""
     },
     "rate": {

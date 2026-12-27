@@ -4,7 +4,9 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { Chat, Duck } from '../types'
 import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
-import { isGoodbye, mannersPrompt, ownManners, parseManners, PLAIN_MANNERS } from './manners'
+import { ENGLISH, hasLines, linesIn } from './lines'
+import type { Lines } from './lines'
+import { isGoodbye, mannersPrompt, ownManners, parseManners } from './manners'
 import type { Manners } from './manners'
 import { codeIn, optionsOf } from './options'
 import type { OptionKey } from './options'
@@ -13,6 +15,7 @@ import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } 
 import {
   branchPrompt,
   DICTATED,
+  EXPLAIN,
   handover,
   MAX_POINTS,
   mayNeedAll,
@@ -32,7 +35,7 @@ const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
 const NOT_INSTALLED =
-  'Para conversar por voz, usa /duckie setup (descarga unos 500 MB o más, según la voz).'
+  'To talk by voice, run /duckie setup (downloads about 500 MB or more, depending on the voice).'
 const VOICE_NAME = /^(?:[a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$/
 const SAMPLES = 'https://rhasspy.github.io/piper-samples/'
 
@@ -77,7 +80,7 @@ const DISMISSED = 'dismissed'
 const DISMISSED_KEPT = 50
 // Long enough to open a chat that was not running.
 const CALL_LASTS_MS = 45_000
-const CHAT_STATE = { waiting: 'te espera', working: 'trabajando', idle: '' } as const
+const CHAT_STATE = { waiting: 'waiting for you', working: 'working', idle: '' } as const
 // Each opens a tab running what follows it.
 const TERMINALS = [
   ['ptyxis', '--tab', '--'],
@@ -96,17 +99,17 @@ const FORMER: Readonly<Record<string, string>> = {
 }
 
 const MOOD_TEXT: Record<Mood, string> = {
-  idle: 'cuac',
+  idle: 'quack',
   asleep: 'zzz',
-  listening: 'Te escucho',
-  hearing: 'Te oigo…',
-  speaking: 'Hablando',
-  thinking: 'Pensando…',
-  working: 'Trabajando…',
-  asking: 'Te necesito en pantalla',
-  summary: 'Te cuento',
-  cheer: '¡SIUUU!',
-  trouble: 'Ups',
+  listening: 'Listening',
+  hearing: 'I hear you…',
+  speaking: 'Speaking',
+  thinking: 'Thinking…',
+  working: 'Working…',
+  asking: 'I need you on screen',
+  summary: 'Here is what matters',
+  cheer: 'SIUUU!',
+  trouble: 'Oops',
 }
 
 const short = (text: string, room: number): string =>
@@ -157,7 +160,7 @@ let utterance = 0
 let asking = new AbortController()
 // What the person is still waiting on: more words said meanwhile join it.
 let pending = ''
-// The task's running turn, which a spoken "pará" cancels.
+// The task's running turn, which a spoken "stop the task" cancels.
 let turn: string | undefined
 
 type Helper = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
@@ -166,14 +169,14 @@ type Helper = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
 let helper: Helper | undefined
 let isHelperMissing = false
 let voiceName = ''
-let language = 'es'
+let language = 'en'
 // The person just opened the microphone and waits to hear it is ready.
 let isGreetingDue = false
 // Not known at first, so a line left by an earlier load is cleared.
 let shownStatus: string | undefined | null = null
 // A farewell may be cut by a new greeting; anything else said may not.
 let isLeaving = false
-let manners = PLAIN_MANNERS
+let manners = ENGLISH.manners
 let hasManners = false
 // Where this duck works, to tell it from those of other sessions.
 let place = ''
@@ -223,7 +226,7 @@ const animate = async ($: EngineInterface) => {
 }
 
 const whoAmI = (): string =>
-  place === '' ? settings.name : `${settings.name}, de ${place}`
+  place === '' ? settings.name : `${settings.name} in ${place}`
 
 const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
   if (helper !== undefined || isHelperMissing) {
@@ -361,10 +364,10 @@ const obey = async ($: EngineInterface, news: News) => {
   } else if (news.type === 'idle') {
     // Never in silence: they may still believe it hears them.
     await leave($)
-    $.ui.toast('Cerré el micrófono: 3 minutos sin oírte. Toca Hablar para seguir.')
+    $.ui.toast('Microphone closed: 3 minutes without hearing you. Press Talk to go on.')
   } else if (news.type === 'taken') {
     await deafen($)
-    $.ui.toast(`El micrófono pasó a ${news.name}`)
+    $.ui.toast(`The microphone moved to ${news.name}`)
   } else if (news.type === 'error') {
     await trouble($, news.message ?? '')
   }
@@ -413,9 +416,9 @@ const goTo = async ($: EngineInterface, chat: Chat) => {
   await $.store.set(CALL, { to: chat.id, at: await $.clock.now(), isListening, isPairing })
 
   if (chat.attachId === null) {
-    $.ui.toast(`"${chat.name}" está abierto en otra terminal: su pato te avisa ahí.`)
+    $.ui.toast(`"${chat.name}" is open in another terminal: its duck greets you there.`)
   } else if (!(await openTab($, chat.attachId))) {
-    $.ui.toast(`Ábrelo con: claude attach ${chat.attachId}`, { timeoutMs: 15_000 })
+    $.ui.toast(`Open it with: claude attach ${chat.attachId}`, { timeoutMs: 15_000 })
   }
 }
 
@@ -464,7 +467,7 @@ const seeWaiting = async ($: EngineInterface) => {
 }
 
 /** Goes to the chat some words name, or shows them all when that is not clear. */
-const seek = async ($: EngineInterface, said: string): Promise<string> => {
+const seek = async ($: EngineInterface, said: string, lines: Lines): Promise<string> => {
   const chats = await showChats($)
   const found = said === '' ? [] : findChats(said, chats)
   const [only] = found
@@ -472,22 +475,20 @@ const seek = async ($: EngineInterface, said: string): Promise<string> => {
   if (only && found.length === 1) {
     await goTo($, only)
 
-    return `Vamos con ${only.name}.`
+    return lines.goingTo(only.name)
   }
 
   if (found.length > 1) {
     await set($, { chats: found })
 
-    return `Hay ${found.length} parecidos. Elige en el panel.`
+    return lines.alike(found.length)
   }
 
   if (chats.length === 0) {
-    return 'No encontré otros chats abiertos.'
+    return lines.noChats
   }
 
-  return said === ''
-    ? `Tienes ${chats.length === 1 ? 'otro chat' : `otros ${chats.length} chats`}. Elige en el panel.`
-    : 'No encontré ese chat. Elige en el panel.'
+  return said === '' ? lines.chats(chats.length) : lines.noSuchChat
 }
 
 /** Answers when another chat's duck sends the person here. */
@@ -505,8 +506,8 @@ const answerCall = async ($: EngineInterface) => {
   }
 
   await open($)
-  $.ui.toast(`${settings.name}: aquí estoy, en ${place}`)
-  await say($, `Aquí estoy, en ${place}.`)
+  $.ui.toast(`${settings.name}: here I am, in ${place}`)
+  await say($, linesIn(language).hereIn(place))
 
   if (call.isPairing) {
     await set($, { aim: 'task', isPairing: true })
@@ -521,7 +522,7 @@ const follow = async ($: EngineInterface, text: string) => {
   const chat = spokenChat(text, settings.name)
 
   if (chat !== undefined) {
-    const told = await seek($, chat)
+    const told = await seek($, chat, linesIn(language))
 
     // Once it goes elsewhere, the duck there is the one to talk.
     if ((await read($, duck)).chats !== null) {
@@ -545,7 +546,7 @@ const follow = async ($: EngineInterface, text: string) => {
     await pair($)
   } else if (order === 'branch') {
     await set($, { aim: 'branch' })
-    await say($, 'Contame.')
+    await say($, linesIn(language).goAhead)
   } else if (order === 'back' && isPairing) {
     await pair($)
   } else if (order === 'back') {
@@ -594,7 +595,7 @@ const send = async ($: EngineInterface, text: string, shown: string) => {
     .catch(() => undefined)
 
   if (isIn === undefined || isIn.drop !== undefined) {
-    await set($, { problem: 'No pude enviarlo a la conversación actual.' })
+    await set($, { problem: 'I could not send it to the current conversation.' })
   }
 }
 
@@ -603,9 +604,9 @@ const cancel = async ($: EngineInterface) => {
 
   if (turnId !== undefined) {
     await $.turn.abort({ turnId }).catch(() => undefined)
-    await say($, 'Listo, paré.')
+    await say($, linesIn(language).stopped)
   } else {
-    await say($, 'No hay nada en marcha.')
+    await say($, linesIn(language).nothingRunning)
   }
 }
 
@@ -642,7 +643,7 @@ const install = async ($: EngineInterface, name: string) => {
   }
 
   if (code !== 0) {
-    $.ui.toast(`No pude instalar la voz: ${trail.trim()}`)
+    $.ui.toast(`I could not install the voice: ${trail.trim()}`)
 
     return
   }
@@ -655,8 +656,8 @@ const install = async ($: EngineInterface, name: string) => {
   }
 
   await restart($)
-  $.ui.toast(`Voz lista: ${/Ready: (\S+)/.exec(trail)?.[1] ?? name}`)
-  await say($, `Hola, soy ${settings.name}. Esta es mi voz.`)
+  $.ui.toast(`Voice ready: ${/Ready: (\S+)/.exec(trail)?.[1] ?? name}`)
+  await say($, linesIn(language).myVoice(settings.name))
 }
 
 /** Swaps the helper for one with the current voice, microphone as it was. */
@@ -693,16 +694,16 @@ const chosenVoice = async ($: EngineInterface): Promise<string> => {
     : settings.voiceName
 }
 
-/** The setting, else the language Claude answers in, else the pane's own. */
+/** The setting, else the language Claude answers in, else English. */
 const spokenLanguage = async ($: EngineInterface): Promise<string> => {
   const claudes = await $.settings.read({ key: 'language' }).catch(() => undefined)
   const written = settings.language || (typeof claudes === 'string' ? claudes : '')
 
   if (written === '') {
-    return 'es'
+    return 'en'
   }
 
-  return (await catalog($, 'language', written).catch(() => undefined))?.[0] ?? 'es'
+  return (await catalog($, 'language', written).catch(() => undefined))?.[0] ?? 'en'
 }
 
 const aboutVoices = async ($: EngineInterface, wanted: string) => {
@@ -710,18 +711,18 @@ const aboutVoices = async ($: EngineInterface, wanted: string) => {
     const names = await catalog($, 'list', wanted)
 
     return names === undefined
-      ? 'No pude leer el catálogo de voces.'
+      ? 'I could not read the voice catalogue.'
       : names.length === 0
-        ? `No hay voces para "${wanted}". Escúchalas en ${SAMPLES}`
-        : `${names.join('\n')}\n\nElige una con /duckie voice <name>`
+        ? `No voices for "${wanted}". Listen to them at ${SAMPLES}`
+        : `${names.join('\n')}\n\nChoose one with /duckie voice <name>`
   }
 
   const mine = (await catalog($, 'installed')) ?? []
 
   return (
-    `Voz actual: ${voiceName || `automática (${language})`}\nInstaladas: ${mine.join(', ') || 'ninguna'}\n` +
-    `Escucha el catálogo: ${SAMPLES}\n` +
-    'Lista por idioma: /duckie voice es\nCambia de voz: /duckie voice <name>'
+    `Current voice: ${voiceName || `automatic (${language})`}\nInstalled: ${mine.join(', ') || 'none'}\n` +
+    `Listen to the catalogue: ${SAMPLES}\n` +
+    'List a language: /duckie voice es\nChange the voice: /duckie voice <name>'
   )
 }
 
@@ -752,7 +753,7 @@ const trouble = async ($: EngineInterface, message: string) => {
       await robotSay($, lastSaid)
     }
   } else if (message === 'no-microphone') {
-    await set($, { ears: 'off', problem: 'No pude abrir el micrófono.' })
+    await set($, { ears: 'off', problem: 'I could not open the microphone.' })
   } else {
     $.ui.log(`voice helper: ${message}`, { to: 'debug' })
   }
@@ -790,7 +791,7 @@ const robotSay = async ($: EngineInterface, text: string) => {
     await set($, {
       isSpeaking: false,
       telling: null,
-      ...(spoken?.exitCode === 0 ? {} : { problem: 'No pude hablar.' }),
+      ...(spoken?.exitCode === 0 ? {} : { problem: 'I could not speak.' }),
     })
   }
 }
@@ -818,7 +819,7 @@ const speak = async (
     id: mine,
     text: speakable(text),
     isLast,
-    intro: `Soy ${speakable(whoAmI())}.`,
+    intro: speakable(linesIn(language).iAm(settings.name, place)),
   })
 
   // The robot voice cannot be fed in pieces: it waits for the whole reply.
@@ -899,13 +900,13 @@ const stop = async ($: EngineInterface) => {
 const failed = ($: EngineInterface) =>
   set($, {
     isThinking: false,
-    problem: 'No pude responder. Intenta de nuevo.',
+    problem: 'I could not answer. Try again.',
   })
 
 const modelFailed = ($: EngineInterface) =>
   set($, {
     isThinking: false,
-    problem: `No pude responder con el modelo "${settings.model}". Revísalo en /config.`,
+    problem: `I could not answer with the model "${settings.model}". Check it in /config.`,
   })
 
 /** For light requests: reading everything stays with the session's, whose cache holds it. */
@@ -967,8 +968,8 @@ const learnManners = async ($: EngineInterface) => {
     const chosen = await $.settings.read({ key: 'outputStyle' })
     const style = typeof chosen === 'string' && chosen !== 'default' ? chosen : ''
 
-    // The plain ones are already in Spanish.
-    if (style === '' && language === 'es') {
+    // The plain ones will do.
+    if (style === '' && hasLines(language)) {
       return
     }
 
@@ -1033,7 +1034,7 @@ const summarize = async ($: EngineInterface) => {
     const isSiuuu = settings.limit === MAX_POINTS
     await say(
       $,
-      (isSiuuu ? '¡Siuuu! ' : '') +
+      (isSiuuu ? 'Siuuu! ' : '') +
         points.map((p, i) => `${i + 1}. ${p}`).join(' '),
       isSiuuu ? 'cheer' : 'summary',
     )
@@ -1258,9 +1259,9 @@ const typedCode = (now: Duck, text: string): string | undefined => {
 
   return (
     optionsOf(now, settings.hasVoice).find(one => one.letter === code)?.label ??
-    (waiting && code === 'n' ? `vamos con ${waiting.name}` : undefined) ??
-    (waiting && code === 'x' ? 'aviso quitado' : undefined) ??
-    (picked ? `vamos con ${picked.name}` : undefined) ??
+    (waiting && code === 'n' ? `going to ${waiting.name}` : undefined) ??
+    (waiting && code === 'x' ? 'call dismissed' : undefined) ??
+    (picked ? `going to ${picked.name}` : undefined) ??
     (now.chats === null ? now.points[Number(code) - 1] : undefined)
   )
 }
@@ -1283,13 +1284,12 @@ const runCode = async ($: EngineInterface, text: string) => {
   } else if (picked) {
     await goTo($, picked)
   } else if (point && now.chats === null) {
-    await ask($, `Explícame este punto: ${point}`)
+    await ask($, `${EXPLAIN} ${point}`)
   }
 }
 
 export const register: Register = (on, options) => {
   settings = settingsFrom(options)
-  manners = settings.hasOwnPhrases ? ownManners(options) : PLAIN_MANNERS
   const { name, limit, hasVoice } = settings
   const isSiuuu = limit === MAX_POINTS
 
@@ -1307,6 +1307,8 @@ export const register: Register = (on, options) => {
     $.clock.every(WAITING_CHECK_MS, () => void seeWaiting($))
     voiceName = await chosenVoice($)
     language = await spokenLanguage($)
+    const plainOnes = linesIn(language).manners
+    manners = settings.hasOwnPhrases ? ownManners(options, plainOnes) : plainOnes
     // A reload loses the request and the microphone, which only the person opens.
     await set($, {
       isThinking: false,
@@ -1359,7 +1361,7 @@ export const register: Register = (on, options) => {
     if (args === 'task') {
       await back($)
 
-      return told('De vuelta en la conversación actual.')
+      return told('Back in the current conversation.')
     }
 
     const chat = /^go(?:\s+(.+))?$/.exec(args)
@@ -1367,35 +1369,35 @@ export const register: Register = (on, options) => {
     if (chat) {
       await open($)
 
-      return told(await seek($, chat[1] ?? ''))
+      return told(await seek($, chat[1] ?? '', ENGLISH))
     }
 
     if (args === 'stop') {
       await leave($)
 
-      return told(`${name} dejó de hablar y de escuchar.`)
+      return told(`${name} stopped talking and listening.`)
     }
 
     if (args === 'mute') {
       await mute($)
       const { isMuted } = await read($, duck)
 
-      return told(isMuted ? `${name} en silencio.` : `${name} con voz.`)
+      return told(isMuted ? `${name} is muted.` : `${name} speaks again.`)
     }
 
     const wanted = /^voice(?:\s+(\S+))?$/.exec(args)
 
     if (args === 'setup' || (wanted?.[1] && VOICE_NAME.test(wanted[1]))) {
       if (isInstalling) {
-        return told('Ya hay una instalación en marcha.')
+        return told('An installation is already running.')
       }
 
       const name = wanted?.[1] ?? voiceName
       $.clock.after(0, () => void install($, name))
 
       return told(
-        `Preparando ${name === '' ? `una voz ligera (${language})` : `la voz ${name}`}. ` +
-          'Te aviso cuando esté lista.',
+        `Preparing ${name === '' ? `a light voice (${language})` : `the voice ${name}`}. ` +
+          'I will tell you when it is ready.',
       )
     }
 
@@ -1407,12 +1409,12 @@ export const register: Register = (on, options) => {
 
     if (args === 'summary') {
       if ((await read($, duck)).report === '') {
-        return told('Todavía no hay una tarea para resumir.')
+        return told('There is no task to sum up yet.')
       }
 
       $.clock.after(0, () => void summarize($))
 
-      return told(`${name} está resumiendo.`)
+      return told(`${name} is summing up.`)
     }
 
     if (args === 'together') {
@@ -1420,7 +1422,7 @@ export const register: Register = (on, options) => {
       void listen($, true)
 
       return told(
-        `Lo que digas va a la conversación actual. Di "tengo una duda" para preguntar aparte y "cerrá el micrófono" para terminar.`,
+        `What you say goes to the current conversation. Say "I have a question" to ask on the side and "close the microphone" to finish.`,
       )
     }
 
@@ -1433,7 +1435,7 @@ export const register: Register = (on, options) => {
     }
 
     return told(
-      `Habla con ${name}: responde cuando haces una pausa. /duckie stop lo detiene y /duckie task vuelve a la conversación actual. Di "trabajemos juntos" para hablarle a la conversación actual.`,
+      `Talk with ${name}: it answers when you pause. /duckie stop stops it and /duckie task returns to the current conversation. Say "let's work together" to talk to the current conversation.`,
     )
   })
 
@@ -1464,7 +1466,7 @@ export const register: Register = (on, options) => {
 
     if (e.attachments?.length) {
       return {
-        drop: `${name} no ve imágenes. Usa /duckie task para enviarla a la conversación actual.`,
+        drop: `${name} sees no images. Use /duckie task to send it to the current conversation.`,
       }
     }
 
@@ -1475,8 +1477,8 @@ export const register: Register = (on, options) => {
     return {
       drop:
         spokenOrder(e.text) === undefined
-          ? `${name} lo responde aparte; la conversación actual no lo ve.`
-          : `${name} se encarga.`,
+          ? `${name} answers on the side; the current conversation does not see it.`
+          : `${name} is on it.`,
     }
   })
 
@@ -1496,10 +1498,11 @@ export const register: Register = (on, options) => {
     }
 
     if ((await set($, { isAsking: true })).isPairing) {
+      const lines = linesIn(language)
       const asked = e.questions
-        .map(one => `${one.question} ${one.options.map(o => o.label).join(', o ')}.`)
+        .map(one => `${one.question} ${one.options.map(o => o.label).join(`, ${lines.or} `)}.`)
         .join(' ')
-      $.clock.after(0, () => void say($, `Necesito que elijas en pantalla. ${asked}`))
+      $.clock.after(0, () => void say($, `${lines.choose} ${asked}`))
     }
 
     try {
@@ -1519,7 +1522,7 @@ export const register: Register = (on, options) => {
       if (isPairing) {
         $.clock.after(
           0,
-          () => void say($, `Necesito tu permiso en pantalla para usar ${e.tool_name}.`),
+          () => void say($, linesIn(language).permission(e.tool_name)),
         )
       }
     }
@@ -1571,7 +1574,7 @@ export const register: Register = (on, options) => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const now = await read($, duck)
     const last = now.branch.at(-1)
-    const trail = ['Conversación actual', ...now.branch.map(one => short(one.question, 18))]
+    const trail = ['Current conversation', ...now.branch.map(one => short(one.question, 18))]
     const mood = moodOf(now)
     const status = statusOf(now, name)
 
@@ -1583,7 +1586,7 @@ export const register: Register = (on, options) => {
           ) : (
             <Text bold color={status.tone}>{status.text}</Text>
           )}
-          <Text dimColor>Lo que {now.isListening ? 'digas o escribas' : 'escribas'} va a: {status.goesTo}</Text>
+          <Text dimColor>What you {now.isListening ? 'say or type' : 'type'} goes to: {status.goesTo}</Text>
         </Box>
         <Box gap={2}>
           <Box mono flexDirection="column">
@@ -1605,11 +1608,11 @@ export const register: Register = (on, options) => {
             </Text>
             {now.ears !== 'off' && now.sound && (
               <Text dimColor>
-                {now.sound.isVoice ? 'voz' : 'ignorado'} {now.sound.level} dB
-                {' '}(mín. {settings.minLevel})
+                {now.sound.isVoice ? 'voice' : 'ignored'} {now.sound.level} dB
+                {' '}(min. {settings.minLevel})
               </Text>
             )}
-            {isSiuuu && <Text color="success">¡SIUUU!</Text>}
+            {isSiuuu && <Text color="success">SIUUU!</Text>}
           </Box>
         </Box>
 
@@ -1618,11 +1621,11 @@ export const register: Register = (on, options) => {
         )}
         {now.problem !== '' && <Text color="error">{now.problem}</Text>}
         {now.hasNews && (
-          <Text color="success">La conversación actual tiene un resumen nuevo.</Text>
+          <Text color="success">The current conversation has a new summary.</Text>
         )}
 
         {now.aim === 'task' && now.sent !== '' && (
-          <Text dimColor>Enviado: {short(now.sent, 120)}</Text>
+          <Text dimColor>Sent: {short(now.sent, 120)}</Text>
         )}
 
         {last ? (
@@ -1632,7 +1635,7 @@ export const register: Register = (on, options) => {
           </Box>
         ) : now.points.length === 0 ? (
           <Text dimColor>
-            Cuando termine una tarea larga te cuento lo importante.
+            When a long task ends, I tell you what matters.
           </Text>
         ) : (
           <Box flexDirection="column">
@@ -1642,7 +1645,7 @@ export const register: Register = (on, options) => {
                 hotkey={String(i + 1)}
                 plain
                 label={point}
-                onPress={() => ask($, `Explícame este punto: ${point}`)}
+                onPress={() => ask($, `${EXPLAIN} ${point}`)}
               />
             ))}
           </Box>
@@ -1655,7 +1658,7 @@ export const register: Register = (on, options) => {
                 <Button
                   key={`waiting-${chat.id}`}
                   hotkey={i === 0 ? 'n' : undefined}
-                  label={`"${short(chat.name, 26)}" te necesita`}
+                  label={`"${short(chat.name, 26)}" needs you`}
                   onPress={() => goTo($, chat)}
                 />
                 <Button
@@ -1675,13 +1678,13 @@ export const register: Register = (on, options) => {
           ))}
           <Text dimColor>
             {e.props.isFocused
-              ? 'Pulsa la letra de una opción'
-              : 'Clic, o escribe d y la letra: dh, dj, do…'}
+              ? 'Press the letter of an option'
+              : 'Click, or type d and the letter: dt, dw, do…'}
           </Text>
         </Box>
         {now.chats !== null && (
           <Box flexDirection="column">
-            <Text bold>{now.chats.length === 0 ? 'No hay otros chats' : 'Ir a otro chat'}</Text>
+            <Text bold>{now.chats.length === 0 ? 'No other chats' : 'Go to another chat'}</Text>
             {now.chats.map((chat, i) => (
               <Button
                 key={`chat-${chat.id}`}

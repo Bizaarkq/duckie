@@ -3,10 +3,10 @@ import { plain } from './text'
 
 const SHOWN = 9
 // What people call a duck, as the transcription writes it: Ducky, Docky, Daqui.
-const DUCK = 'd[aou](?:ck|k|qu)\\w{0,3}|pato|chat|sesion'
+const DUCK = 'd[aou](?:ck|k|qu)\\w{0,3}|pato|chat|sesion|session'
 const GO = 'vamos|vamonos|pasemos|cambiemos|cambia|cambiate|pasa|pasame|lleva|llevame|anda|ir'
 const NOT_NAMES = new Set(
-  'a al con de del e el en la las lo los y que un una para por'.split(' '),
+  'a al con de del e el en la las lo los y que un una para por the of to and for with in on my'.split(' '),
 )
 
 /** `claude agents --json`, told apart from anything else; [] when unreadable. */
@@ -96,6 +96,23 @@ export const spokenChat = (text: string, duckName: string): string | undefined =
   }
 
   const duck = own && /^[\p{L}\p{N} ]+$/u.test(own) ? `${DUCK}|${own}` : DUCK
+
+  const list =
+    /^(?:show me|show|list|see|what are|which are) (?:the |my |other |all )*(?:chats|ducks|sessions)(?: (?:do )?i have)?$/
+  const go = '^(?:(?:ok|okay|great|now|lets) )*(?:go|switch|move|jump|change|take me) (?:over )?to '
+
+  if (list.test(said)) {
+    return ''
+  }
+
+  // English puts the name on either side: "the duck of billing", "the billing chat".
+  const english =
+    new RegExp(`${go}(?:the |my )?(?:${duck}) (.+)$`, 'u').exec(said) ??
+    new RegExp(`${go}(?:the |my )?(?!the |my |main |current )(.+) (?:${duck})$`, 'u').exec(said)
+
+  if (english) {
+    return english[1]
+  }
 
   return new RegExp(
     `^(?:(?:bueno|listo|ok|dale) )*(?:${GO}) (?:con |al? )(?:el |la |otro )?(?:${duck}) (.+)$`,

@@ -3,18 +3,18 @@
 A talking rubber duck for Claude Code. It tells you what matters in a long report, answers your doubts on the side without cluttering the task, and lets you build by talking, hands free.
 
 ```text
-● ACTIVO · te escucho, habla
-Lo que digas o escribas va a: Duckie, aparte
+● ON · listening, go ahead
+What you say or type goes to: Duckie, on the side
 
     __      Duckie
-  <(o )___  Te escucho
+  <(o )___  Listening
    ( ._> /
     `---'
 
-Conversación actual › ¿Qué es un JWT? › ¿Y quién lo firma?
+Current conversation › What is a JWT? › And who signs it?
 ```
 
-> **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane and the spoken orders are in Spanish; the duck answers in the language you use.
+> **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane is in English. The duck speaks the language Claude does, and takes spoken orders in English and Spanish.
 
 ## How it works
 
@@ -23,9 +23,9 @@ flowchart TD
   You(["🎙️ You speak"]) --> Ears["<b>Ears</b><br/>turn your voice into text"]
   Ears --> Route{"What did<br/>you say?"}
 
-  Route -->|"an order<br/>«silenciate»"| Order["<b>Duckie obeys</b><br/>by itself"]
-  Route -->|"a doubt<br/>«¿qué es un JWT?»"| Side["<b>Side talk</b><br/>one small request"]
-  Route -->|"work, in together mode<br/>«agregá un test»"| Task["<b>Current conversation</b><br/>as if you had typed it"]
+  Route -->|"an order<br/>“mute yourself”"| Order["<b>Duckie obeys</b><br/>by itself"]
+  Route -->|"a doubt<br/>“what is a JWT?”"| Side["<b>Side talk</b><br/>one small request"]
+  Route -->|"work, in together mode<br/>“add a test”"| Task["<b>Current conversation</b><br/>as if you had typed it"]
 
   Task -->|"long reply"| Points["<b>Key points</b><br/>one small request"]
 
@@ -44,7 +44,7 @@ flowchart TD
 
 A short reply in together mode skips the key points and is read as it is.
 
-**The voice is free; the thinking is not.** The models that turn your voice into text and text into voice run on your computer, so no audio is sent to Claude and talking uses no tokens. Orders such as "silenciate" or "volvamos a la conversación" are recognized there too.
+**The voice is free; the thinking is not.** The models that turn your voice into text and text into voice run on your computer, so no audio is sent to Claude and talking uses no tokens. Orders such as "mute yourself" or "back to the conversation" are recognized there too.
 
 Tokens are used when Claude has to think: to answer a doubt, to sum up a long reply, or to work on your task. Side talks stay out of the task, so they do not make its context longer. A doubt is sent with a short extract instead of the whole conversation: in one test, 883 tokens instead of about 87,000. See [What it costs](#what-it-costs).
 
@@ -80,27 +80,27 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 
 It greets you when the microphone is open: talk from then on. There is nothing to press: it answers when you pause. Talk over it to interrupt it.
 
-It says goodbye when you press "Parar" or say "chau", and has an answer for "callate" too. These phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Phrases" to `custom` in `/config` and write them in the four fields below it.
+It says goodbye when you press "Stop" or say "bye", and has an answer for "shut up" too. These phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Phrases" to `custom` in `/config` and write them in the four fields below it.
 
-The first line of the pane always says whether it hears you: `○ APAGADO`, `◌ ABRIENDO` or `● ACTIVO`, and where your words go. While it is on, the same line stays under the prompt.
+The first line of the pane always says whether it hears you: `○ OFF`, `◌ OPENING` or `● ON`, and where your words go. While it is on, the same line stays under the prompt.
 
-The options are a list, the main one always first. Click one, or type `d` and its letter as the whole message: `dh` to talk, `dp` to stop, `do` for the other chats, then `d1` for the first of them. The codes work while the pane is open, and only those of options on screen: anything else goes where it always goes. Inside the pane (ctrl+x tab) the letter alone is enough.
+The options are a list, the main one always first. Click one, or type `d` and its letter as the whole message: `dt` to talk, `ds` to stop, `do` for the other chats, then `d1` for the first of them. The codes work while the pane is open, and only those of options on screen: anything else goes where it always goes. Inside the pane (ctrl+x tab) the letter alone is enough.
 
 ## Things to say
 
-| Say | What happens |
-| --- | --- |
-| "trabajemos juntos" | Your words go to the task from now on |
-| "tengo una duda" | Opens a side talk |
-| "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The button "Llevar a la conversación" leaves it in the box for you to edit and send |
-| "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
-| "pará la tarea", "cancelá eso" | Cancels what the task is doing |
-| "cerrá el micrófono" | Stops talking and listening |
-| "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |
-| "vamos con Duckie facturas", "llevame al chat de facturas" | Goes to that chat |
-| "mostrame los chats" | Lists your other chats |
+| Say | In Spanish | What happens |
+| --- | --- | --- |
+| "let's work together" | "trabajemos juntos" | Your words go to the task from now on |
+| "I have a question" | "tengo una duda" | Opens a side talk |
+| "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
+| "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
+| "stop the task", "cancel that" | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
+| "close the microphone" | "cerrá el micrófono" | Stops talking and listening |
+| "mute yourself", "turn on your voice" | "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |
+| "let's go to Duckie billing", "take me to the billing chat" | "vamos con Duckie facturas", "llevame al chat de facturas" | Goes to that chat |
+| "show me my chats" | "mostrame los chats" | Lists your other chats |
 
-Single words often transcribe wrong: prefer the phrases. In a side talk you can also type them.
+Both work whatever your language is. Single words often transcribe wrong: prefer the phrases. In a side talk you can also type them.
 
 ## What it is up to
 
@@ -116,7 +116,7 @@ It opens its beak and flaps while it talks, puts on a top hat to tell you a summ
 
 ## Choose a voice
 
-With none chosen, the setup downloads the lightest voice for your language, or none if you already have one that speaks it. The language is the one Claude answers in (`language` in its settings) unless you set "Voice language". The pane and the duck's own short phrases are in Spanish.
+With none chosen, the setup downloads the lightest voice for your language, or none if you already have one that speaks it. The language is the one Claude answers in (`language` in its settings) unless you set "Voice language". With no language set in either, it speaks English. The duck's own short phrases exist in English and Spanish; other languages hear the English ones, except for the greetings and farewells, which are written in yours.
 
 ```
 /duckie voice es                    list the Spanish ones
@@ -171,19 +171,19 @@ sequenceDiagram
   actor You
   participant B as 🦆 billing
   participant C as 🦆 blog
-  C-->>B: "blog" te necesita
-  You->>B: vamos con Duckie blog
+  C-->>B: "blog" needs you
+  You->>B: let's go to Duckie blog
   B->>C: hands over the microphone
   Note over C: its chat opens in a new tab
-  C->>You: Aquí estoy, en blog.
+  C->>You: Here I am, in blog.
 ```
 
 
-Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "Soy Duckie, de my-project", when another one spoke last. Talking over any of them hushes it.
+Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "This is Duckie, from my-project", when another one spoke last. Talking over any of them hushes it.
 
-When another chat waits for you, the pane shows a button such as `"Billing report" te necesita` within ten seconds, and pressing it goes there. The ✕ beside it hides the call in every session until that chat stops waiting and waits again.
+When another chat waits for you, the pane shows a button such as `"Billing report" needs you` within ten seconds, and pressing it goes there. The ✕ beside it hides the call in every session until that chat stops waiting and waits again.
 
-To move between them, press "Otros chats" in the pane, or say "vamos con Duckie facturas". The order must say Duckie, pato or chat, and any words of the chat's title or folder. The duck there greets you and takes over the microphone if it was open, and the chat opens in a new terminal tab (Ptyxis, GNOME Terminal, or your default terminal). Only background chats, those in `claude agents`, can be opened that way: one in a terminal of its own greets you there, and you switch to it yourself.
+To move between them, press "Other chats" in the pane, or say "let's go to Duckie billing". The order must say Duckie, duck or chat, and any words of the chat's title or folder. The duck there greets you and takes over the microphone if it was open, and the chat opens in a new terminal tab (Ptyxis, GNOME Terminal, or your default terminal). Only background chats, those in `claude agents`, can be opened that way: one in a terminal of its own greets you there, and you switch to it yourself.
 
 ## Settings
 

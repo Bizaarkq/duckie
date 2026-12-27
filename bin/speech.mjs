@@ -8,7 +8,7 @@ export const words = text =>
 
 // What a transcriber makes of hums, breath and knocks.
 const NOISES = new Set(['mm', 'mmm', 'mhm', 'hm', 'hmm', 'uh', 'um', 'ah', 'eh', 'oh', 'yeah'])
-const ORDERS = new Set(['basta', 'para', 'callate', 'silencio', 'espera', 'stop', 'chau'])
+const ORDERS = new Set(['basta', 'para', 'callate', 'silencio', 'espera', 'stop', 'chau', 'quiet', 'enough', 'wait', 'bye', 'mute'])
 
 export const isWords = text => {
   const real = words(text).filter(word => !NOISES.has(word))

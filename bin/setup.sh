@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Installs what Duckie needs to listen and talk, and one voice:
 #   setup.sh [voice] [language]
-# With no voice: one already here that speaks the language (es when not given),
+# With no voice: one already here that speaks the language (en when not given),
 # else its lightest. The first run downloads about 500 MB, more with a bigger
 # voice: they go from 25 to 350 MB.
 # Everything goes under ~/.local/share/duckie: remove that folder to uninstall.
 set -euo pipefail
 
 voice="${1:-}"
-language="${2:-es}"
+language="${2:-en}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${DUCKIE_HOME:-$HOME/.local/share/duckie}"
 release=https://github.com/k2-fsa/sherpa-onnx/releases/download

@@ -6,26 +6,22 @@ import { plain } from './text'
  */
 export type Manners = { hello: string[]; bye: string[]; quiet: string[]; muted: string[] }
 
-export const PLAIN_MANNERS: Manners = {
-  hello: ['¡Hola! Te escucho.'],
-  bye: ['¡Hasta luego! Aquí estaré.'],
-  quiet: ['Bueno, cierro el pico.'],
-  muted: ['Ok, tranquilo, viejo.'],
-}
-
 /** The person's own phrases; one left empty is the plain one. */
-export const ownManners = (options: Readonly<Record<string, unknown>>): Manners => {
-  const own = (written: unknown, plainOnes: string[]) => {
+export const ownManners = (
+  options: Readonly<Record<string, unknown>>,
+  plainOnes: Manners,
+): Manners => {
+  const own = (written: unknown, otherwise: string[]) => {
     const phrase = String(written ?? '').trim()
 
-    return phrase === '' ? plainOnes : [phrase]
+    return phrase === '' ? otherwise : [phrase]
   }
 
   return {
-    hello: own(options.greeting, PLAIN_MANNERS.hello),
-    bye: own(options.farewell, PLAIN_MANNERS.bye),
-    quiet: own(options.quiet, PLAIN_MANNERS.quiet),
-    muted: own(options.muted, PLAIN_MANNERS.muted),
+    hello: own(options.greeting, plainOnes.hello),
+    bye: own(options.farewell, plainOnes.bye),
+    quiet: own(options.quiet, plainOnes.quiet),
+    muted: own(options.muted, plainOnes.muted),
   }
 }
 
@@ -80,4 +76,4 @@ export const parseManners = (text: string): Manners | undefined => {
 
 /** Whether a spoken order to stop is a goodbye, and not a "be quiet". */
 export const isGoodbye = (text: string): boolean =>
-  /\b(?:chau|adios|microfono|micro|escuchar)\b/.test(plain(text))
+  /\b(?:chau|adios|microfono|micro|escuchar|bye|goodbye|microphone|mic|listening)\b/.test(plain(text))

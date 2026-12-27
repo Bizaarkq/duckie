@@ -47,10 +47,12 @@ export const plain = (text: string): string =>
 
 export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do'
 
-const LEAD = '(?:(?:bueno|listo|ok|dale|perfecto|genial|duckie) )*'
+const LEAD = '(?:(?:bueno|listo|ok|dale|perfecto|genial|okay|great|now|hey|duckie) )*'
 // Phrases, since single words often transcribe wrong. Where a slip is common the
 // pattern takes it too ("temo una duda", "haramoslo").
 const HAND = '(pasa|manda|lleva|conta|cuenta)(le|lo|selo)?( a claude)?'
+// The task, as English speakers call it.
+const TASK = '(the |our )?(current |main )?(task|conversation|chat)'
 const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['mute', /silencia(te|r)( \w+)?|(quedate|ponete|ponte) (callad[oa]|mud[oa]|sin voz|en silencio)|(contesta|contestame|responde|respondeme) (solo )?por escrito|(apaga|quita|saca) la voz/],
   ['unmute', /(activa|prende|enciende|recupera) la voz|(volve|vuelve) a hablar|ya (podes|puedes) hablar|habla de nuevo/],
@@ -62,10 +64,19 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['do', /ha\w{1,4}moslo|hagamos eso|hacelo|hazlo|implementalo|(llevalo|pasalo|lleva eso|pasa eso) a la tarea/],
   ['do', new RegExp(`${HAND}( todo)? lo que (hablamos|conversamos|charlamos)( \\w+){0,4}`)],
   ['do', new RegExp(`${HAND}( todo| eso| esto)* (a la tarea|a la sesion|a claude|al chat principal)`)],
+  ['mute', /mute( yourself)?|go (mute|silent)|(answer|reply) (only )?in writing|turn (off (the|your) voice|(the|your) voice off)/],
+  ['unmute', /unmute( yourself)?|turn (on (the|your) voice|(the|your) voice (back )?on)|(speak|talk) again|you can (speak|talk) again/],
+  ['back', new RegExp(`(lets )?(go |get )?back to ${TASK}`)],
+  ['cancel', new RegExp(`(stop|cancel) ((the )?(current )?task|that|everything|what youre doing)|cancel it`)],
+  ['stop', /(close|turn off) (the |your )?(microphone|mic)|stop( it| listening| talking)?|(be )?quiet|shut up|enough|cancel|(good ?)?bye( \w+)?/],
+  ['branch', /(i have |ive got |i got |just )?(a|one) (quick |side )?(question|doubt)|side question|this is on the side/],
+  ['pair', new RegExp(`lets (work|build|code|continue|keep going)( together)?( (on|with) ${TASK})?|work together`)],
+  ['do', new RegExp(`(lets )?do it|(build|implement) it|(take|send|bring|hand) (it|that|this)( over)? to (${TASK}|claude)`)],
+  ['do', /(tell|send|give|pass|hand) claude (all |everything )?(what |that )?(we|weve) (talked about|discussed|said)( \w+){0,3}/],
 ]
 
 /** A spoken order to the duck itself; anything longer is for the talk. */
-// The pane calls the task "la conversación actual". Only as a place: "pará la
+// The pane calls the task the current conversation. Only as a place: "pará la
 // conversación" may well mean the one with the duck, and must cancel nothing.
 const TASK_PLACE = /\b(a|en|con) la conversacion(?: actual| principal)?\b/g
 
@@ -80,22 +91,23 @@ export const spokenOrder = (text: string): Order | undefined => {
  * plugin's own prompts from its hooks, so nothing can ride beside them.
  */
 export const DICTATED =
-  '[Nota: desde aquí dicto por voz y un programa transcribe, así que puede haber ' +
-  'palabras mal escritas. Si una podría hacerte borrar, sobrescribir, publicar o ' +
-  'enviar algo, confírmalo antes. Tus respuestas se leen en voz alta: empieza ' +
-  'por el resultado, en una o dos frases.]'
+  '[Note: from here on I dictate and a program transcribes, so some words may be ' +
+  'wrong. If one could make you delete, overwrite, publish or send something, ' +
+  'confirm it first. Your replies are read aloud: start with the result, in one ' +
+  'or two sentences. Keep replying in the language you were using with me.]'
 
 /** What a side talk hands to the task, in full, so nothing is implied. */
 export const handover = (branch: readonly Exchange[], said = ''): string =>
   (said && `${said}\n\n`) +
-  'Lo que conversé aparte con el pato:\n\n' +
+  'What I discussed on the side with the duck:\n\n' +
   branch
-    .map(one => `Yo: ${one.question}\nPato: ${one.answer}`)
+    .map(one => `Me: ${one.question}\nDuck: ${one.answer}`)
     .join('\n\n')
 
 const HASTE =
   'You have no tools: answer straight away from this conversation, without ' +
-  'investigating. Use the language the person writes in. Plain text only, no ' +
+  'investigating. Use the language the person writes in, or, when they ask to ' +
+  'explain a key point, the language of that point. Plain text only, no ' +
   'markdown, since it is read aloud.'
 
 /** What a light question answers when it cannot be answered from its extract. */
@@ -107,6 +119,9 @@ const ONLY_EXTRACT =
   `earlier decision, file or result, reply with exactly ${NEEDS_ALL} and nothing ` +
   `else: you will then be shown all of it. Never guess, and never tell the person ` +
   `that something is missing. General knowledge needs no more than the extract.`
+
+/** Asks about a key point. The words are the pane's, the point is Claude's. */
+export const EXPLAIN = 'Explain this point:'
 
 /** Whether a reply, whole or still arriving, may be asking for everything. */
 export const mayNeedAll = (reply: string): boolean =>

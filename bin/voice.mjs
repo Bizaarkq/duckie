@@ -59,7 +59,7 @@ const fail = error => tell({ type: 'error', message: String(error?.message ?? er
 
 const models = join(HOME, 'models')
 const voices = join(models, 'voices')
-const language = word('language', 'es')
+const language = word('language', 'en')
 
 const folders = existsSync(voices) ? readdirSync(voices).sort() : []
 const chosen = word('voice', '')
