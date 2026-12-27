@@ -6,6 +6,7 @@ import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/spe
 import { drawDuck, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
 import { isGoodbye, parseManners } from '../hooks/manners'
+
 import { findChats, parseChats, spokenChat } from '../hooks/chats'
 import {
   mayNeedAll,
@@ -338,7 +339,7 @@ test('stop closes the microphone and keeps the branch', async ($, on) => {
   expect(seen.told.at(-2)).toEqual({ type: 'listen', on: false })
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /micrófono abierto/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /● ACTIVO/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeDefined()
   await ui.unmount()
 })
@@ -457,7 +458,7 @@ test('commands are in English, and their first names still work', async ($, on) 
     await $.command.run({ ...COMMAND, args })
     await clock.settle()
     const ui = await $.ui.mount(PANE)
-    expect(await ui.find({ type: 'Text', text: /Hablas con: la tarea/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /va a: la tarea/ })).toBeDefined()
     await ui.unmount()
     await $.command.run({ ...COMMAND, args: args === 'together' ? 'task' : 'tarea' })
     expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
@@ -649,7 +650,7 @@ test('a duck knows its project, and yields the microphone to another', async ($,
   await clock.settle()
   expect(toasts).toEqual(['El micrófono pasó a Duckie, de tienda'])
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /micrófono abierto/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /● ACTIVO/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1008,4 +1009,58 @@ test('handing the talk over can be said in several ways', () => {
   expect(spokenOrder('Mandáselo a Claude')).toBe('do')
   expect(spokenOrder('Pasa')).toBeUndefined()
   expect(spokenOrder('¿Qué pasa si le mando eso a Claude?')).toBeUndefined()
+})
+
+test('the first line tells whether it is on, and who gets the words', async ($, on) => {
+  const { clock, hear } = engine(on, 'x', true)
+  const lines: (string | undefined)[] = []
+  on('ui.status', (_, e) => {
+    lines.push(e.text)
+
+    return { value: undefined }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  const shows = async (text: RegExp) =>
+    expect(await ui.find({ type: 'Text', text })).toBeDefined()
+  await shows(/○ APAGADO/)
+  await shows(/escribas va a: la tarea/)
+
+  await ui.press({ key: 'listen' })
+  await clock.settle()
+  await shows(/◌ ABRIENDO/)
+  await hear({ type: 'listening' })
+  await clock.settle()
+  await shows(/● ACTIVO/)
+  await shows(/va a: Duckie, aparte/)
+  expect(lines.at(-1)).toMatch(/^● ACTIVO .* → Duckie, aparte$/)
+
+  await ui.press({ key: 'pair' })
+  await clock.settle()
+  expect(lines.at(-1)).toMatch(/→ la tarea$/)
+
+  await hear({ type: 'idle' })
+  await clock.settle()
+  await shows(/○ APAGADO/)
+  expect(lines.at(-1)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('closing by itself after a silence is said aloud', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+  await clock.settle()
+  await hear({ type: 'listening' })
+  await hear({ type: 'idle' })
+  await clock.settle()
+  expect(seen.told.at(-1)?.text).toBe('¡Hasta luego! Aquí estaré.')
+  expect(toasts.at(-1)).toMatch(/Cerré el micrófono/)
 })

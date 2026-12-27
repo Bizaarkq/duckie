@@ -6,6 +6,7 @@ import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
 import { isGoodbye, mannersPrompt, ownManners, parseManners, PLAIN_MANNERS } from './manners'
 import type { Manners } from './manners'
+import { statusLine, statusOf } from './status'
 import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
   branchPrompt,
@@ -166,6 +167,8 @@ let voiceName = ''
 let language = 'es'
 // The person just opened the microphone and waits to hear it is ready.
 let isGreetingDue = false
+// Not known at first, so a line left by an earlier load is cleared.
+let shownStatus: string | undefined | null = null
 // A farewell may be cut by a new greeting; anything else said may not.
 let isLeaving = false
 let manners = PLAIN_MANNERS
@@ -183,6 +186,12 @@ let frame = 0
 
 const set = async ($: EngineInterface, change: Partial<Duck>) => {
   const now = await update($, duck, old => ({ ...old, ...change }))
+  const line = statusLine(now, settings.name)
+
+  if (line !== shownStatus) {
+    shownStatus = line
+    $.ui.status(line)
+  }
 
   if (settings.isAnimated && now.isOpen && isAnimated(moodOf(now))) {
     frames ??= $.clock.every(FRAME_MS, () => void animate($))
@@ -348,7 +357,9 @@ const obey = async ($: EngineInterface, news: News) => {
   } else if (news.type === 'spoken' && news.id === utterance) {
     await set($, { isSpeaking: false, telling: null })
   } else if (news.type === 'idle') {
-    await deafen($)
+    // Never in silence: they may still believe it hears them.
+    await leave($)
+    $.ui.toast('Cerré el micrófono: 3 minutos sin oírte. Toca Hablar para seguir.')
   } else if (news.type === 'taken') {
     await deafen($)
     $.ui.toast(`El micrófono pasó a ${news.name}`)
@@ -1479,9 +1490,18 @@ export const register: Register = (on, options) => {
     const last = now.branch.at(-1)
     const trail = ['Tarea', ...now.branch.map(one => short(one.question, 18))]
     const mood = moodOf(now)
+    const status = statusOf(now, name)
 
     return (
       <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column">
+          {status.tone === 'subtle' ? (
+            <Text bold dimColor>{status.text}</Text>
+          ) : (
+            <Text bold color={status.tone}>{status.text}</Text>
+          )}
+          <Text dimColor>Lo que {now.isListening ? 'digas o escribas' : 'escribas'} va a: {status.goesTo}</Text>
+        </Box>
         <Box gap={2}>
           <Box mono flexDirection="column">
             {drawDuck(mood, settings.isAnimated ? await read($, tick) : 0).map(
@@ -1500,15 +1520,6 @@ export const register: Register = (on, options) => {
             <Text dimColor={mood === 'idle' || mood === 'asleep'}>
               {MOOD_TEXT[mood]}
             </Text>
-            {(now.ears === 'on' || now.ears === 'hearing') && (
-              <Text color="error">● micrófono abierto</Text>
-            )}
-            {now.isListening &&
-              (now.aim === 'task' ? (
-                <Text color="warning">Hablas con: la tarea</Text>
-              ) : (
-                <Text dimColor>Hablas con: {name}, aparte</Text>
-              ))}
             {now.ears !== 'off' && now.sound && (
               <Text dimColor>
                 {now.sound.isVoice ? 'voz' : 'ignorado'} {now.sound.level} dB

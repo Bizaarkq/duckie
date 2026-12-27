@@ -3,10 +3,13 @@
 A talking rubber duck for Claude Code. It tells you what matters in a long report, answers your doubts on the side without cluttering the task, and lets you build by talking, hands free.
 
 ```text
+● ACTIVO · te escucho, habla
+Lo que digas o escribas va a: Duckie, aparte
+
     __      Duckie
   <(o )___  Te escucho
-   ( ._> /  ● micrófono abierto
-    `---'   Hablas con: Duckie, aparte
+   ( ._> /
+    `---'
 
 Tarea › ¿Qué es un JWT? › ¿Y quién lo firma?
 ```
@@ -46,6 +49,8 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 It greets you when the microphone is open: talk from then on. There is nothing to press: it answers when you pause. Talk over it to interrupt it.
 
 It says goodbye when you press "Parar" or say "chau", and has an answer for "callate" too. These phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Phrases" to `custom` in `/config` and write them in the four fields below it.
+
+The first line of the pane always says whether it hears you: `○ APAGADO`, `◌ ABRIENDO` or `● ACTIVO`, and where your words go. While it is on, the same line stays under the prompt.
 
 ## Things to say
 
@@ -123,7 +128,7 @@ Working together costs what typing the same messages would, plus the summaries. 
 
 ## Privacy and safety
 
-- The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech.
+- The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech, saying so.
 - Audio is never stored and never leaves your machine. The transcribed text goes to Claude, and that includes other people talking nearby.
 - While working together, the task acts on what it hears under your session's permission mode. Avoid bypass mode for anything delicate.
 - Side talks have no tools: the duck answers from the conversation and reads no files.
