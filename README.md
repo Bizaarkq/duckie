@@ -93,6 +93,8 @@ Listening, transcribing and speaking happen on your machine and use no tokens. T
 
 When that is not enough to answer, as with "what did we decide at the start?", the duck asks again with the whole conversation. That second request comes from the prompt cache when it is warm, takes longer, and costs more the longer the conversation is. To have it always read everything, turn on "Always read the whole conversation" in `/config`.
 
+The duck uses the session's model. To give it another, such as `haiku`, set "Model" in `/config`. Reading the whole conversation always stays with the session's model, whose cache holds it.
+
 Working together costs what typing the same messages would, plus the summaries. Close the pane to stop them.
 
 ## Privacy and safety

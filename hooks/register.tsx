@@ -98,6 +98,8 @@ type Settings = {
   minLevel: number
   isAnimated: boolean
   readsAll: boolean
+  /** Empty for the session's own. */
+  model: string
 }
 
 const settingsFrom = (options: PluginOptions): Settings => ({
@@ -110,6 +112,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   minLevel: Number(options.minLevel) || -45,
   isAnimated: options.animation !== false,
   readsAll: options.fullContext === true,
+  model: String(options.model ?? '').trim(),
 })
 
 // Set by `register`, which runs again whenever a setting changes.
@@ -610,6 +613,16 @@ const failed = ($: EngineInterface) =>
     problem: 'No pude responder. Intenta de nuevo.',
   })
 
+const modelFailed = ($: EngineInterface) =>
+  set($, {
+    isThinking: false,
+    problem: `No pude responder con el modelo "${settings.model}". Revísalo en /config.`,
+  })
+
+/** For light requests: reading everything stays with the session's, whose cache holds it. */
+const lightModel = async ($: EngineInterface): Promise<string> =>
+  settings.model || (await $.session.model())
+
 /** In a side talk, even one that has not begun. */
 const isAside = (now: Duck): boolean =>
   now.branch.length > 0 || (now.isPairing && now.aim === 'branch')
@@ -622,7 +635,7 @@ const summarize = async ($: EngineInterface) => {
   const prompt = summaryPrompt(report, settings.limit)
   const reply = await (settings.readsAll
     ? $.model.fork({ prompt })
-    : $.model.complete({ ...LIGHT, model: await $.session.model(), prompt })
+    : $.model.complete({ ...LIGHT, model: await lightModel($), prompt })
   ).catch(() => undefined)
 
   if (mine !== request) {
@@ -630,7 +643,7 @@ const summarize = async ($: EngineInterface) => {
   }
 
   if (!reply?.isAnswered) {
-    await failed($)
+    await (settings.model && !settings.readsAll ? modelFailed($) : failed($))
 
     return
   }
@@ -691,7 +704,7 @@ const ask = async ($: EngineInterface, said: string) => {
     try {
       const light = {
         ...LIGHT,
-        model: await $.session.model(),
+        model: await lightModel($),
         prompt: branchPrompt(question, branch, points, report, true),
       }
 
@@ -710,6 +723,13 @@ const ask = async ($: EngineInterface, said: string) => {
     } catch {
       // The whole conversation, next, may still answer.
     }
+
+    // A wrong model must show, not turn every question into a costly one.
+    if (held === '' && settings.model && mine === request) {
+      await modelFailed($)
+
+      return
+    }
   }
 
   try {
@@ -726,7 +746,7 @@ const ask = async ($: EngineInterface, said: string) => {
     // Before the task's first turn there is no conversation to continue.
     if (mine === request && answer === '') {
       const reply = await $.model
-        .complete({ model: 'sonnet', prompt }, { signal })
+        .complete({ ...LIGHT, model: await lightModel($), prompt }, { signal })
         .catch(() => undefined)
 
       if (mine === request && reply?.isAnswered) {

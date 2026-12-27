@@ -47,6 +47,7 @@ const engine = (
     forks: [] as string[],
     /** Which of those read the whole conversation. */
     whole: [] as string[],
+    models: [] as string[],
     spoken: [] as string[],
     task: [] as string[],
     drafts: [] as string[],
@@ -105,6 +106,12 @@ const engine = (
       seen.whole.push(e.prompt)
 
       return answer(e.prompt)
+    }
+
+    seen.models.push(e.model)
+
+    if (e.model === 'broken') {
+      throw new Error('no such model')
     }
 
     return answer(e.prompt, /They now ask/.test(e.prompt) ? lightReply : reply)
@@ -567,4 +574,32 @@ test('the setting always reads it all', { options: { fullContext: true } }, asyn
 test('a reply is held only while it may be asking for everything', () => {
   expect(['', 'NEED', ' NEED_FULL_CONVERSATION.'].map(mayNeedAll)).toEqual([true, true, true])
   expect(['Necesitas', 'No.'].map(mayNeedAll)).toEqual([false, false])
+})
+
+test('the duck uses the session\'s model unless given one', async ($, on) => {
+  const { seen, clock } = engine(on, 'Un sello.', true)
+  await askAfterReport($, '¿Qué es una firma?')
+  await clock.advance(1)
+  await clock.settle()
+  expect(new Set(seen.models)).toEqual(new Set(['test-model']))
+})
+
+test('a chosen model answers, and the session\'s reads it all', { options: { model: 'haiku' } }, async ($, on) => {
+  const { seen, clock } = engine(on, 'Elegimos Go.', true, 'NEED_FULL_CONVERSATION')
+  await askAfterReport($, '¿Qué decidimos al principio?')
+  await clock.advance(1)
+  await clock.settle()
+  expect(new Set(seen.models)).toEqual(new Set(['haiku']))
+  expect(seen.whole.length).toBe(1)
+})
+
+test('a wrong model says so and reads nothing more', { options: { model: 'broken' } }, async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  await askAfterReport($, '¿Qué es una firma?')
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.whole).toEqual([])
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /modelo "broken"/ })).toBeDefined()
+  await ui.unmount()
 })

@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -65,6 +65,12 @@
       "title": "Always read the whole conversation",
       "description": "Off, the duck answers from the last reply and your side talk, and reads the whole conversation only when that is not enough. On, it always reads it all, which uses more tokens.",
       "default": false
+    },
+    "model": {
+      "type": "string",
+      "title": "Model",
+      "description": "The model that sums up and answers: haiku, sonnet, opus or a full model id. Empty uses the session's. When the duck reads the whole conversation it always uses the session's, whose cache holds it.",
+      "default": ""
     }
   },
   "license": "MIT",
