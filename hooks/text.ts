@@ -65,10 +65,15 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
 ]
 
 /** A spoken order to the duck itself; anything longer is for the talk. */
-export const spokenOrder = (text: string): Order | undefined =>
-  ORDERS.find(([, words]) =>
-    new RegExp(`^${LEAD}(?:${words.source})$`).test(plain(text)),
-  )?.[0]
+// The pane calls the task "la conversación actual". Only as a place: "pará la
+// conversación" may well mean the one with the duck, and must cancel nothing.
+const TASK_PLACE = /\b(a|en|con) la conversacion(?: actual| principal)?\b/g
+
+export const spokenOrder = (text: string): Order | undefined => {
+  const said = plain(text).replace(TASK_PLACE, '$1 la tarea')
+
+  return ORDERS.find(([, words]) => new RegExp(`^${LEAD}(?:${words.source})$`).test(said))?.[0]
+}
 
 /**
  * Sent in sight, once, with the first dictated words: the engine keeps a

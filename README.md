@@ -11,7 +11,7 @@ Lo que digas o escribas va a: Duckie, aparte
    ( ._> /
     `---'
 
-Tarea › ¿Qué es un JWT? › ¿Y quién lo firma?
+Conversación actual › ¿Qué es un JWT? › ¿Y quién lo firma?
 ```
 
 > **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane and the spoken orders are in Spanish; the duck answers in the language you use.
@@ -58,8 +58,8 @@ The first line of the pane always says whether it hears you: `○ APAGADO`, `◌
 | --- | --- |
 | "trabajemos juntos" | Your words go to the task from now on |
 | "tengo una duda" | Opens a side talk |
-| "llevalo a la tarea", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The button "Llevar a la tarea" leaves it in the box for you to edit and send |
-| "volvamos a la tarea" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
+| "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The button "Llevar a la conversación" leaves it in the box for you to edit and send |
+| "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "cerrá el micrófono" | Stops talking and listening |
 | "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |

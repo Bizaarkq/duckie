@@ -592,7 +592,7 @@ const send = async ($: EngineInterface, text: string, shown: string) => {
     .catch(() => undefined)
 
   if (isIn === undefined || isIn.drop !== undefined) {
-    await set($, { problem: 'No pude enviarlo a la tarea.' })
+    await set($, { problem: 'No pude enviarlo a la conversación actual.' })
   }
 }
 
@@ -1287,7 +1287,7 @@ export const register: Register = (on, options) => {
     if (args === 'task') {
       await back($)
 
-      return told('De vuelta en la tarea.')
+      return told('De vuelta en la conversación actual.')
     }
 
     const chat = /^go(?:\s+(.+))?$/.exec(args)
@@ -1348,7 +1348,7 @@ export const register: Register = (on, options) => {
       void listen($, true)
 
       return told(
-        `Lo que digas va a la tarea. Di "tengo una duda" para preguntar aparte y "cerrá el micrófono" para terminar.`,
+        `Lo que digas va a la conversación actual. Di "tengo una duda" para preguntar aparte y "cerrá el micrófono" para terminar.`,
       )
     }
 
@@ -1361,7 +1361,7 @@ export const register: Register = (on, options) => {
     }
 
     return told(
-      `Habla con ${name}: responde cuando haces una pausa. /duckie stop lo detiene y /duckie task vuelve a la tarea. Di "trabajemos juntos" para hablarle a la tarea.`,
+      `Habla con ${name}: responde cuando haces una pausa. /duckie stop lo detiene y /duckie task vuelve a la conversación actual. Di "trabajemos juntos" para hablarle a la conversación actual.`,
     )
   })
 
@@ -1381,7 +1381,7 @@ export const register: Register = (on, options) => {
 
     if (e.attachments?.length) {
       return {
-        drop: `${name} no ve imágenes. Usa /duckie task para enviarla a la tarea.`,
+        drop: `${name} no ve imágenes. Usa /duckie task para enviarla a la conversación actual.`,
       }
     }
 
@@ -1392,7 +1392,7 @@ export const register: Register = (on, options) => {
     return {
       drop:
         spokenOrder(e.text) === undefined
-          ? `${name} lo responde aparte; la tarea no lo ve.`
+          ? `${name} lo responde aparte; la conversación actual no lo ve.`
           : `${name} se encarga.`,
     }
   })
@@ -1488,7 +1488,7 @@ export const register: Register = (on, options) => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const now = await read($, duck)
     const last = now.branch.at(-1)
-    const trail = ['Tarea', ...now.branch.map(one => short(one.question, 18))]
+    const trail = ['Conversación actual', ...now.branch.map(one => short(one.question, 18))]
     const mood = moodOf(now)
     const status = statusOf(now, name)
 
@@ -1535,7 +1535,7 @@ export const register: Register = (on, options) => {
         )}
         {now.problem !== '' && <Text color="error">{now.problem}</Text>}
         {now.hasNews && (
-          <Text color="success">La tarea tiene un resumen nuevo.</Text>
+          <Text color="success">La conversación actual tiene un resumen nuevo.</Text>
         )}
 
         {now.aim === 'task' && now.sent !== '' && (
@@ -1636,7 +1636,7 @@ export const register: Register = (on, options) => {
             <Button
               key="share"
               hotkey="l"
-              label="Llevar a la tarea"
+              label="Llevar a la conversación"
               onPress={() => share($)}
             />
           )}
@@ -1644,7 +1644,7 @@ export const register: Register = (on, options) => {
             <Button
               key="back"
               hotkey="t"
-              label="Volver a la tarea"
+              label="Volver a la conversación"
               onPress={() => back($)}
             />
           )}

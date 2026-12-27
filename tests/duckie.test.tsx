@@ -271,9 +271,9 @@ test('a branch never reaches the task, and going back does', async ($, on) => {
   expect(seen.forks[1]).toMatch(/Person: ¿Qué es un JWT\?/)
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Conversación actual › / })).toBeDefined()
   await ui.press({ key: 'back' })
-  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Conversación actual › / })).toBeUndefined()
   await ui.unmount()
 
   await $.prompt.submit({ text: 'Seguí', wait: false, origin: { kind: 'composer' } })
@@ -323,7 +323,7 @@ test('a conversation flows by voice, with nothing typed', async ($, on) => {
   expect(seen.forks.length).toBe(2)
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Conversación actual › / })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -340,7 +340,7 @@ test('stop closes the microphone and keeps the branch', async ($, on) => {
 
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: /● ACTIVO/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Conversación actual › / })).toBeDefined()
   await ui.unmount()
 })
 
@@ -458,7 +458,7 @@ test('commands are in English, and their first names still work', async ($, on) 
     await $.command.run({ ...COMMAND, args })
     await clock.settle()
     const ui = await $.ui.mount(PANE)
-    expect(await ui.find({ type: 'Text', text: /va a: la tarea/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /va a: la conversación actual/ })).toBeDefined()
     await ui.unmount()
     await $.command.run({ ...COMMAND, args: args === 'together' ? 'task' : 'tarea' })
     expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
@@ -1025,7 +1025,7 @@ test('the first line tells whether it is on, and who gets the words', async ($, 
   const shows = async (text: RegExp) =>
     expect(await ui.find({ type: 'Text', text })).toBeDefined()
   await shows(/○ APAGADO/)
-  await shows(/escribas va a: la tarea/)
+  await shows(/escribas va a: la conversación actual/)
 
   await ui.press({ key: 'listen' })
   await clock.settle()
@@ -1038,7 +1038,7 @@ test('the first line tells whether it is on, and who gets the words', async ($, 
 
   await ui.press({ key: 'pair' })
   await clock.settle()
-  expect(lines.at(-1)).toMatch(/→ la tarea$/)
+  expect(lines.at(-1)).toMatch(/→ la conversación actual$/)
 
   await hear({ type: 'idle' })
   await clock.settle()
@@ -1063,4 +1063,11 @@ test('closing by itself after a silence is said aloud', async ($, on) => {
   await clock.settle()
   expect(seen.told.at(-1)?.text).toBe('¡Hasta luego! Aquí estaré.')
   expect(toasts.at(-1)).toMatch(/Cerré el micrófono/)
+})
+
+test('orders name the conversation as the pane does', () => {
+  expect(spokenOrder('Volvamos a la conversación.')).toBe('back')
+  expect(spokenOrder('Llevalo a la conversación actual')).toBe('do')
+  expect(spokenOrder('Sigamos con la conversación')).toBe('pair')
+  expect(spokenOrder('Pará la conversación')).toBeUndefined()
 })

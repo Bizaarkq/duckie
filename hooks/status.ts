@@ -37,7 +37,7 @@ const wordsOf = (now: Duck): Omit<Status, 'goesTo'> => {
 /** What the pane says at the top: is it on, and who gets the words. */
 export const statusOf = (now: Duck, name: string): Status => ({
   ...wordsOf(now),
-  goesTo: now.isListening && now.aim === 'branch' ? `${name}, aparte` : 'la tarea',
+  goesTo: now.isListening && now.aim === 'branch' ? `${name}, aparte` : 'la conversación actual',
 })
 
 /** The same under the prompt, where the engine puts the plugin's name first. */
