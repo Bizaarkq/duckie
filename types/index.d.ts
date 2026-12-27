@@ -22,6 +22,8 @@ export type Chat = {
 export type Duck = {
   /** Key points of the last finished task. */
   points: string[]
+  /** The same told as one short paragraph, when it is not a list. */
+  recap: string
   /** Full text those points came from. */
   report: string
   /** The side branch, oldest question first; empty at the task itself. */
@@ -65,6 +67,6 @@ export type Duck = {
 
 declare module 'claude-code' {
   interface PluginState {
-    duckie: { duck: Shaped<Duck>; tick: number }
+    duckie: { duck: Shaped<Duck>; tick: number; wave: number[] }
   }
 }

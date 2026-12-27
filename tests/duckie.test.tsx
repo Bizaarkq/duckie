@@ -3,8 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
-import { drawDuck, isAnimated, moodOf } from '../hooks/art'
+import { barOf, decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
+import { drawDuck, drawNest, drawWaves, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
 import { isGoodbye, parseManners } from '../hooks/manners'
 
@@ -216,7 +216,7 @@ test('points lose their bullets and markup is not spoken', () => {
   expect(speakable('**Hi** `x` [doc](http://a)')).toBe('Hi x doc')
 })
 
-test('a long reply is summed up in the pane and aloud', async ($, on) => {
+test('a long reply is summed up in the pane and aloud', { options: { detail: 'points' } }, async ($, on) => {
   const { seen, clock } = engine(on, '- Token validado\n- Falta un test')
   await $.session.start(START)
   await $.turn.complete(finished(LONG))
@@ -240,7 +240,7 @@ test('a short reply costs no model call', async ($, on) => {
 
 test(
   'seven points cheer, under the chosen name',
-  { options: { points: 7, name: 'Rubbuckie' } },
+  { options: { detail: 'points', points: 7, name: 'Rubbuckie' } },
   async ($, on) => {
     const { seen, clock } = engine(on, '- Listo')
     await $.session.start(START)
@@ -1204,10 +1204,12 @@ test('a whole reply is told with nothing lost but the code', () => {
   expect(told).not.toMatch(/secret|---|\||http/)
 })
 
-test('medium asks for the same points, explained', () => {
-  expect(summaryPrompt('r', 3)).toMatch(/language the report is written in/)
-  expect(summaryPrompt('r', 3)).toMatch(/at most 3 key points.*one short sentence/)
-  expect(summaryPrompt('r', 3, 'medium')).toMatch(/at most 3 key points.*two or three short sentences/)
+test('a summary flows, and only points come as a list', () => {
+  const brief = summaryPrompt('r', 3)
+  expect(brief).toMatch(/at most 3 short sentences.*no list.*end with that question/)
+  expect(brief).toMatch(/language the report is written in/)
+  expect(summaryPrompt('r', 3, 'medium')).toMatch(/at most 7 short sentences.*the why/)
+  expect(summaryPrompt('r', 3, 'points')).toMatch(/at most 3 key points.*one per line/)
 })
 
 test('a full telling reads the reply itself and asks no model', { options: { detail: 'full' } }, async ($, on) => {
@@ -1235,11 +1237,11 @@ test('another level can be asked for one reply', async ($, on) => {
   await $.turn.complete(finished(REPLY))
   await settle()
   expect(seen.forks.length).toBe(1)
-  expect(seen.forks[0]).toMatch(/one short sentence/)
+  expect(seen.forks[0]).toMatch(/at most 3 short sentences/)
 
   await $.command.run({ ...COMMAND, args: 'summary medium' })
   await settle()
-  expect(seen.forks[1]).toMatch(/two or three short sentences/)
+  expect(seen.forks[1]).toMatch(/at most 7 short sentences/)
 
   await hear({ type: 'heard', text: 'Contame todo.' })
   await settle()
@@ -1247,7 +1249,7 @@ test('another level can be asked for one reply', async ($, on) => {
   await hear({ type: 'heard', text: 'Sum it up' })
   await settle()
   expect(seen.forks.length).toBe(3)
-  expect(seen.forks[2]).toMatch(/one short sentence/)
+  expect(seen.forks[2]).toMatch(/at most 3 short sentences/)
   expect(seen.task).toEqual([])
 })
 
@@ -1256,6 +1258,7 @@ test('the levels are asked for by whole phrases', () => {
   expect(spokenOrder('Read the whole reply.')).toBe('full')
   expect(spokenOrder('Dame más detalle')).toBe('medium')
   expect(spokenOrder('Dame el resumen')).toBe('brief')
+  expect(spokenOrder('Dame los puntos')).toBe('points')
   expect(spokenOrder('Contame todo sobre los tokens')).toBeUndefined()
   expect(spokenOrder('Resumí el archivo de ventas')).toBeUndefined()
 })
@@ -1350,5 +1353,42 @@ test('a duck says which other one has the microphone, until that one goes quiet'
   await clock.advance(30_000)
   await clock.settle()
   expect(await ui.find({ type: 'Text', text: /○ OFF · not listening/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a recap is told and shown as it is, and a question knows it', async ($, on) => {
+  const { seen, clock } = engine(on, 'Todavía no cambió nada.\n¿Lo hago?', true)
+  await askAfterReport($, '¿Hacer qué?')
+  const ui = await $.ui.mount(PANE)
+  await clock.settle()
+  expect(seen.forks.at(-1)).toMatch(/Todavía no cambió nada\. ¿Lo hago\?/)
+  await ui.unmount()
+})
+
+test('the waves follow the voice and lie flat in silence, always the same size', () => {
+  expect(drawWaves([])[2]).toBe('▁▁▁▁    ')
+  expect(drawWaves([0, 3, 7])[2]).toBe('▁▁▄█ )))')
+  expect(drawWaves([7, 0])[2]).toBe('▁▁█▁    ')
+  for (const levels of [[], [1], [9, -2, 7, 7, 7, 7]]) {
+    expect(drawWaves(levels).map(row => row.length)).toEqual([8, 8, 8, 8, 8])
+  }
+  expect(barOf(-60, -45)).toBe(0)
+  expect(barOf(-45, -45)).toBe(1)
+  expect(barOf(-5, -45)).toBe(7)
+})
+
+test('the nest fills with words, always the same size', () => {
+  expect(drawNest(0)).toBe('\\____________/')
+  expect(drawNest(20)).toBe('\\_▪▪▪________/')
+  expect(drawNest(900).length).toBe(drawNest(0).length)
+})
+
+test('the pane shows the live waves only with the microphone open', async ($, on) => {
+  const { hear } = await talking($, on, 'x')
+  const ui = await $.ui.mount(PANE)
+  await hear({ type: 'wave', bar: 7 })
+  expect(await ui.find({ type: 'Text', text: /▁▁▁█ \)\)\)/ })).toBeDefined()
+  await $.command.run({ ...COMMAND, args: 'stop' })
+  expect(await ui.find({ type: 'Text', text: /▁/ })).toBeUndefined()
   await ui.unmount()
 })

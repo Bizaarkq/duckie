@@ -31,6 +31,12 @@ export const decibels = samples => {
   return sum === 0 ? -100 : Math.max(-100, 10 * Math.log10(sum / samples.length))
 }
 
+const BAR_DB = 4
+
+/** A loudness as a bar from 0, not taken as speech, to 7. */
+export const barOf = (level, minLevel) =>
+  Math.min(7, Math.max(0, Math.floor((level - minLevel) / BAR_DB) + 1))
+
 const pairs = list => list.slice(1).map((word, i) => `${list[i]} ${word}`)
 
 /** Whether `heard` is the duck's own voice coming back from the speakers. */

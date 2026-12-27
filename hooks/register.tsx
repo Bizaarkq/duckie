@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import type { Chat, Duck } from '../types'
-import { drawDuck, isAnimated, isMoving, moodOf } from './art'
+import { drawDuck, drawNest, drawWaves, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
 import { ENGLISH, hasLines, linesIn } from './lines'
 import type { Lines } from './lines'
@@ -44,6 +44,7 @@ const SAMPLES = 'https://rhasspy.github.io/piper-samples/'
 
 const START: Duck = {
   points: [],
+  recap: '',
   report: '',
   branch: [],
   isListening: false,
@@ -71,11 +72,14 @@ const START: Duck = {
 }
 
 const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
-  shape: 'duck-8',
+  shape: 'duck-9',
 })
 
 // Apart from the duck, so a frame of animation never races a real change.
 const tick = atom({ plugin: 'duckie', key: 'tick' } as const, 0)
+// The last loudnesses heard, 0 to 7: apart too, since they change all the time.
+const wave = atom({ plugin: 'duckie', key: 'wave' } as const, [] as number[])
+const WAVE_KEPT = 4
 const FRAME_MS = 350
 const UNSPOKEN_MS = 6000
 const MANNERS = 'manners'
@@ -401,10 +405,18 @@ type News = {
   id?: number
   message?: string
   level?: number
+  bar?: number
   name?: string
 }
 
 const obey = async ($: EngineInterface, news: News) => {
+  if (news.type === 'wave') {
+    const { bar = 0 } = news
+    await update($, wave, old => [...old, bar].slice(-WAVE_KEPT))
+
+    return
+  }
+
   if (news.level !== undefined) {
     await set($, {
       sound: { level: news.level, isVoice: news.type === 'heard' },
@@ -417,6 +429,10 @@ const obey = async ($: EngineInterface, news: News) => {
     // Closed while it was opening.
     if (!isListening) {
       return
+    }
+
+    if (news.type === 'listening') {
+      await update($, wave, () => [])
     }
 
     await set($, { ears: 'on' })
@@ -1155,6 +1171,7 @@ const summarize = async ($: EngineInterface, detail: Detail = settings.detail) =
     const now = await update($, duck, old => ({
       ...old,
       points: [],
+      recap: '',
       isThinking: false,
       problem: '',
       hasNews: isAside(old),
@@ -1184,21 +1201,24 @@ const summarize = async ($: EngineInterface, detail: Detail = settings.detail) =
     return
   }
 
-  const points = parsePoints(reply.text, settings.limit)
+  const isList = detail === 'points'
+  const points = isList ? parsePoints(reply.text, settings.limit) : []
+  const recap = isList ? '' : reply.text.replace(/\s+/g, ' ').trim()
   const now = await update($, duck, old => ({
     ...old,
     points,
+    recap,
     isThinking: false,
     hasNews: isAside(old),
   }))
 
   // A person in the middle of a branch is not talked over.
   if (!isAside(now)) {
-    const isSiuuu = settings.limit === MAX_POINTS
+    const isSiuuu = isList && settings.limit === MAX_POINTS
     await say(
       $,
       (isSiuuu ? 'Siuuu! ' : '') +
-        points.map((p, i) => `${i + 1}. ${p}`).join(' '),
+        (isList ? points.map((p, i) => `${i + 1}. ${p}`).join(' ') : recap),
       isSiuuu ? 'cheer' : 'summary',
     )
   }
@@ -1214,10 +1234,11 @@ const ask = async ($: EngineInterface, said: string) => {
   await hush($)
   lastSaid = ''
   const voice = utterance
-  const { branch, points, report } = await set($, {
+  const { branch, points: listed, recap, report } = await set($, {
     isThinking: true,
     problem: '',
   })
+  const points = recap === '' ? listed : [recap]
   const prompt = branchPrompt(question, branch, points, report)
   let answer = ''
   let unsaid = ''
@@ -1458,13 +1479,13 @@ const runCode = async ($: EngineInterface, text: string) => {
 export const register: Register = (on, options) => {
   settings = settingsFrom(options)
   const { name, limit, hasVoice } = settings
-  const isSiuuu = limit === MAX_POINTS
+  const isSiuuu = settings.detail === 'points' && limit === MAX_POINTS
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'duckie',
       description: `Talk with ${name}: ask on the side, or work on the task by voice`,
-      argumentHint: '[question | together | task | summary [brief, medium, full] | go | voice | setup | mute | stop]',
+      argumentHint: '[question | together | task | summary [brief, medium, points, full] | go | voice | setup | mute | stop]',
       immediate: true,
     })
     place = (await $.session.root()).split('/').at(-1) ?? ''
@@ -1774,6 +1795,13 @@ export const register: Register = (on, options) => {
           <Text dimColor>What you {now.isListening ? 'say or type' : 'type'} goes to: {status.goesTo}</Text>
         </Box>
         <Box gap={2}>
+          {settings.isAnimated && now.ears !== 'off' && now.ears !== 'loading' && (
+            <Box mono flexDirection="column">
+              {drawWaves(await read($, wave)).map(line => (
+                <Text color="success">{line}</Text>
+              ))}
+            </Box>
+          )}
           <Box mono flexDirection="column">
             {drawDuck(mood, settings.isAnimated ? await read($, tick) : 0).map(
               line => (
@@ -1816,9 +1844,19 @@ export const register: Register = (on, options) => {
           </Text>
         )}
 
+        {now.isListening && now.aim === 'task' && now.draft === '' && (
+          <Box gap={1}>
+            <Box mono><Text dimColor>{drawNest(0)}</Text></Box>
+            <Text dimColor>Empty: what you say gathers here</Text>
+          </Box>
+        )}
+
         {now.draft !== '' && (
           <Box flexDirection="column">
-            <Text bold color="warning">Not sent yet · {now.draft.split(' ').length} words</Text>
+            <Box gap={1}>
+              <Box mono><Text color="warning">{drawNest(now.draft.split(' ').length)}</Text></Box>
+              <Text bold color="warning">Not sent yet · {now.draft.split(' ').length} words</Text>
+            </Box>
             <Text>{now.draft.length > 300 ? `…${now.draft.slice(-300)}` : now.draft}</Text>
             <Text dimColor>
               I send it after {settings.sendPause / 1000} s of silence, or say "send it"
@@ -1842,6 +1880,8 @@ export const register: Register = (on, options) => {
             <Text bold>{last.question}</Text>
             <Text>{last.answer}</Text>
           </Box>
+        ) : now.recap !== '' ? (
+          <Text>{now.recap}</Text>
         ) : now.points.length === 0 ? (
           <Text dimColor>
             {now.report.length >= LONG_REPLY

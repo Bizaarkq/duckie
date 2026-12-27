@@ -112,3 +112,26 @@ export const drawDuck = (mood: Mood, tick: number): string[] => {
     "    `---'",
   ].map(row => row.padEnd(COLUMNS))
 }
+
+const BARS = '▁▂▃▄▅▆▇█'
+export const LOUDEST = BARS.length - 1
+const WAVES = 4
+const WORDS_EACH = 8
+const NEST = 10
+
+/** The last sounds moving into the duck: flat and still in silence. */
+export const drawWaves = (levels: readonly number[]): string[] => {
+  const last = [...Array<number>(WAVES).fill(0), ...levels].slice(-WAVES)
+  const bars = last.map(level => BARS[Math.min(LOUDEST, Math.max(0, level))]).join('')
+  const loud = Math.ceil(((last.at(-1) ?? 0) / LOUDEST) * 3)
+
+  // As many rows as the duck, level with its beak.
+  return ['', '', `${bars} ${')'.repeat(loud)}`, '', ''].map(row => row.padEnd(8))
+}
+
+/** Words kept until they are sent, as a nest that fills. */
+export const drawNest = (words: number): string => {
+  const eggs = Math.min(NEST, Math.ceil(words / WORDS_EACH))
+
+  return `\\_${'▪'.repeat(eggs)}${'_'.repeat(NEST - eggs)}_/`
+}

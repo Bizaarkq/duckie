@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { createFlock } from './flock.mjs'
-import { decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
+import { barOf, decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
 import { folderOf, installedFor, packed, voicesIn } from './voices.mjs'
 
 const HOME = process.env.DUCKIE_HOME ?? join(homedir(), '.local/share/duckie')
@@ -26,6 +26,9 @@ const MIC_RATE = 16_000
 const WINDOW = 512
 // How long a sound must stay loud enough to be someone talking. A knock is loud
 // but over in a moment. Cutting the duck off takes more than answering it does.
+// How often the waves of the pane move: four times a second.
+const WAVE_WINDOWS = Math.ceil((0.25 * MIC_RATE) / WINDOW)
+const WAVE_BARS = 4
 const TALK_WINDOWS = Math.ceil((0.2 * MIC_RATE) / WINDOW)
 const INTERRUPT_WINDOWS = Math.ceil((0.5 * MIC_RATE) / WINDOW)
 // Sound from before speech was noticed: it keeps the first syllable, and short
@@ -363,6 +366,9 @@ const listen = async () => {
   let isShown = false
   let levels = []
   let overlapped = null
+  let peak = -100
+  let peeks = 0
+  let still = WAVE_BARS
   let isChecking = false
   let doubts = 0
   let work = Promise.resolve()
@@ -405,10 +411,26 @@ const listen = async () => {
     }
   }
 
+  // How loud it is right now, while they talk. Not over a duck, whose own voice
+  // would look like theirs; and silence only until every bar is flat.
+  const wave = level => {
+    peak = Math.max(peak, level)
+    peeks += 1
+    if (peeks < WAVE_WINDOWS) return
+    const isDuck = saying.id !== null || flock.heard() !== null
+    const next = isDuck ? 0 : barOf(peak, minLevel)
+    still = next > 0 ? 0 : still + 1
+    if (still <= WAVE_BARS) tell({ type: 'wave', bar: next })
+    peak = -100
+    peeks = 0
+  }
+
   const step = window => {
+    const level = decibels(window)
     vad.acceptWaveform(window)
     talk.push(window)
-    levels.push(decibels(window))
+    levels.push(level)
+    wave(level)
     size += window.length
 
     if (!vad.isDetected() && !isTalking) {

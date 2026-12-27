@@ -10,10 +10,10 @@ export const pointLimit = (value: unknown): number => {
 }
 
 /** How much of a long reply the duck tells. */
-export type Detail = 'brief' | 'medium' | 'full'
+export type Detail = 'brief' | 'medium' | 'points' | 'full'
 
 export const isDetail = (value: unknown): value is Detail =>
-  value === 'brief' || value === 'medium' || value === 'full'
+  value === 'brief' || value === 'medium' || value === 'points' || value === 'full'
 
 export const parsePoints = (text: string, limit: number): string[] =>
   text
@@ -100,6 +100,7 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['do', new RegExp(`(lets )?do it|(build|implement) it|(take|send|bring|hand) (it|that|this)( over)? to (${TASK}|claude)`)],
   ['full', /(contame|cuentame|decime|dime|leeme|lee|leelo) (todo|completo|entero|la respuesta (completa|entera))|(tell me|read me|read) (everything|it all|all of it|the whole (thing|reply|answer)|the full (reply|answer))/],
   ['medium', /(contame|cuentame|damelo|dame|decime|dime) (con )?(un poco )?mas detalles?|(tell me|give me) (a (bit|little) )?more details?/],
+  ['points', /(contame|cuentame|dame|decime|dime) (los puntos( clave)?|(por|en) puntos)|(tell me|give me) (the|just the) (key )?points/],
   ['brief', /(resumi|resumime|resumimelo|resumeme|resumemelo|resumelo|resumilo)|(contame|cuentame|dame) (el resumen|lo importante)|sum it up|(tell me|give me) (the summary|the short version|what matters)/],
   ['send', /(mandalo|envialo|manda|envia)( ya| ahora)?|(eso|ya) (es|seria) todo|send it( now)?|(thats|that is) (all|it)/],
   ['discard', /(borralo|borra eso|descartalo|descarta eso|olvidalo|olvida eso)|(discard|delete|scratch|forget) (it|that)|never ?mind/],
@@ -158,20 +159,33 @@ export const EXPLAIN = 'Explain this point:'
 export const mayNeedAll = (reply: string): boolean =>
   NEEDS_ALL.startsWith(reply.trim().slice(0, NEEDS_ALL.length))
 
+const SHAPES = {
+  brief:
+    'Tell it in at most 3 short sentences and 45 words, as one flowing paragraph.',
+  medium:
+    'Tell it in at most 7 short sentences and 120 words, as one flowing ' +
+    'paragraph, with the why and what it means for them.',
+} as const
+
+/** Asks for the report as a teammate would tell it, or as a list of points. */
 export const summaryPrompt = (
   report: string,
   limit: number,
-  detail: 'brief' | 'medium' = 'brief',
+  detail: Exclude<Detail, 'full'> = 'brief',
 ): string =>
   `[Side channel, not part of the task] Sum up what was just done or found for ` +
-  `someone overwhelmed by long reports. Write at most ${limit} key points, fewer ` +
-  `if fewer matter, one per line starting with "- ", each ` +
-  (detail === 'brief'
-    ? 'one short sentence. '
-    : 'two or three short sentences on that same line: what it is, why, and ' +
-      'what it means for them, with the names and numbers that matter. ') +
-  `Put first anything that failed, is pending, or needs the person's decision. ` +
-  `Write them in the language the report is written in. ${HASTE}\n\nThe report:\n${report}`
+  `someone overwhelmed by long reports. ` +
+  (detail === 'points'
+    ? `Write at most ${limit} key points, fewer if fewer matter, one per line ` +
+      `starting with "- ", each one short sentence. Put first anything that ` +
+      `failed, is pending, or needs the person's decision. `
+    : `${SHAPES[detail]} Speak to them as a teammate catching them up would: no ` +
+      `list, no numbering, no "first, second". Say what changed, or that ` +
+      `nothing did yet, and what failed or is missing. If the report asks them ` +
+      `something or waits for their decision, end with that question, so they ` +
+      `can answer right away. Say less when there is less to say, and leave out ` +
+      `details they can ask for. `) +
+  `Write in the language the report is written in. ${HASTE}\n\nThe report:\n${report}`
 
 export const branchPrompt = (
   question: string,

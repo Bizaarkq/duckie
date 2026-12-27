@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -13,7 +13,7 @@
     "points": {
       "type": "number",
       "title": "Key points",
-      "description": "The most key points a summary may have, from 1 to 7. Try 7.",
+      "description": "With points: the most a summary may have, from 1 to 7. Try 7.",
       "default": 5,
       "min": 1,
       "max": 7
@@ -21,10 +21,11 @@
     "detail": {
       "type": "string",
       "title": "How much it tells",
-      "description": "After a long reply. brief: the key points, a sentence each. medium: the same points, explained. full: the whole reply, read as it is, which uses no tokens.",
+      "description": "After a long reply. brief: a few sentences, as a teammate would tell you. medium: the same with the why. points: a numbered list. full: the whole reply, read as it is, which uses no tokens.",
       "options": [
         "brief",
         "medium",
+        "points",
         "full"
       ],
       "default": "brief"

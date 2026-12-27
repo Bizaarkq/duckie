@@ -74,7 +74,7 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 | `/duckie <question>` | The same, and asks in writing |
 | `/duckie together` | What you say goes to the task: build by talking |
 | `/duckie task` | Ends the talk and returns to the normal chat |
-| `/duckie summary` | Tells the last reply again; add `brief`, `medium` or `full` for another level just this once |
+| `/duckie summary` | Tells the last reply again; add `brief`, `medium`, `points` or `full` for another level just this once |
 | `/duckie go` | Lists your other chats; `/duckie go billing` goes to the one about billing |
 | `/duckie voice` | Shows your voice and how to change it |
 | `/duckie mute` | Turns the voice off or on |
@@ -89,6 +89,17 @@ The first line of the pane always says whether it hears you: `○ OFF`, `◌ OPE
 The options are a list, the main one always first. Click one, or type `d` and its letter as the whole message: `dt` to talk, `ds` to stop, `do` for the other chats, then `d1` for the first of them. The codes work while the pane is open, and only those of options on screen: anything else goes where it always goes. Inside the pane (ctrl+x tab) the letter alone is enough.
 
 ### While you work together
+
+```text
+          __      Duckie
+█▇▅▆ ))) <(O )___  I hear you…
+         ( ._> /
+          `---'
+
+\_▪▪▪________/ Not sent yet · 20 words
+```
+
+The bars follow your voice while the microphone is open, in any talk: they move when you speak and lie flat when you stop. The nest fills with what you have said, and empties when it is sent.
 
 Take your time: pauses do not cut what you say. The pane shows your words as they come, under "Not sent yet", and they go to Claude as one message after 4 seconds of silence ("Pause before it sends" in `/config`), or at once when you say "send it". "Forget it" throws them away. If you close the microphone first, they wait in the prompt, not sent.
 
@@ -110,7 +121,7 @@ Then the pane tells you where they are:
 | "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
 | "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "send it", "forget it" | "mandalo", "olvidalo" | While working together: sends what you have said, or throws it away |
-| "sum it up", "give me more details", "tell me everything" | "resumilo", "dame más detalle", "contame todo" | Tells the last reply again, at that level. In a side talk these are questions like any other |
+| "sum it up", "give me more details", "give me the points", "tell me everything" | "resumilo", "dame más detalle", "dame los puntos", "contame todo" | Tells the last reply again, at that level. In a side talk these are questions like any other |
 | "stop the task", "cancel that" | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "close the microphone" | "cerrá el micrófono" | Stops talking and listening |
 | "mute yourself", "turn on your voice" | "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |
@@ -137,11 +148,12 @@ After a long reply the duck tells you about it. "How much it tells" in `/config`
 
 | Level | What you hear | Tokens |
 | --- | --- | --- |
-| `brief` | The key points, a sentence each | One small request |
-| `medium` | The same points, explained: what, why and what it means for you | One small request, with a longer answer |
+| `brief` | A few sentences, as a teammate would tell you: what changed, what is missing, and the question if one waits for you | One small request |
+| `medium` | The same, with the why and what it means for you | One small request, with a longer answer |
+| `points` | A numbered list of key points, up to 7 | One small request |
 | `full` | The whole reply, word for word. Code is only announced, since it is on screen | None |
 
-"Key points" limits how many there are in the first two. A long reply read in full can take minutes: talk over the duck or press Stop to cut it.
+"Key points" limits how many the list may have. A long reply read in full can take minutes: talk over the duck or press Stop to cut it.
 
 ## Choose a voice
 
