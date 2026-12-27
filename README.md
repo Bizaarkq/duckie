@@ -1,5 +1,7 @@
 # Duckie 🦆
 
+**The power of the CLI, as easy as a conversation.** Duckie is a free, open source duck for the community: talk to Claude Code the way you would talk to a teammate, and make your day a bit friendlier.
+
 A talking rubber duck for Claude Code. It tells you what matters in a long report, answers your doubts on the side without cluttering the task, and lets you build by talking, hands free.
 
 ```text
@@ -227,6 +229,8 @@ node --test bin/flock.test.mjs
 
 ## Credits
 
-[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). They are downloaded at setup, not included here.
+[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), which contains [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3.0). They are downloaded at setup, not included here.
+
+Some Piper voices do not allow commercial use, and a few state no clear license. If you use Duckie at work, check the [model card](https://huggingface.co/rhasspy/piper-voices) of your voice.
 
 Duckie itself is [MIT](LICENSE).
