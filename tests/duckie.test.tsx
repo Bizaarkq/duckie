@@ -74,6 +74,8 @@ const engine = (
     drafts: [] as string[],
     box: '',
     aborted: [] as string[],
+    /** How each voice helper was started. */
+    helpers: [] as string[][],
     /** Keeps a submitted prompt out of the conversation until it resolves. */
     hold: Promise.resolve(),
     told: [] as { type: string; text?: string; on?: boolean; intro?: string }[],
@@ -179,6 +181,8 @@ const engine = (
     if (!hasHelper) {
       throw new Error('no node')
     }
+
+    seen.helpers.push([...e.argv])
 
     return { value: {} }
   })
@@ -1843,4 +1847,233 @@ test('the talk is handed over in the words people use', () => {
   }
   expect(isHandover('Me gusta, entonces mételo a la conversación y seguimos')).toBe(true)
   expect(spokenOrder('Pasá la conversación a un archivo')).toBeUndefined()
+})
+
+// ---- Only the owner's voice ----
+
+const FILTER = { voiceFilter: true }
+
+/** Also records what is run to set up, and the settings changed. */
+const filtering = async ($: TestEngine, on: On, stored: Record<string, unknown> = {}) => {
+  const kit = engine(on, 'Un doble.', true, 'Un doble.', stored)
+  const ran: string[][] = []
+  const sets: [string, unknown][] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('classic.PermissionRequest', () => ({}))
+  on('config.set', (_, e) => {
+    sets.push([e.key, e.value])
+
+    return { value: e.value }
+  })
+  on('process.spawn', async function* (_, e) {
+    ran.push([...e.argv])
+    yield { stream: 'stdout' as const, text: 'Ready: es_AR-x' }
+
+    return { value: { code: 0, signal: null } }
+  })
+  await $.session.start(START)
+  const settle = async (ms = 1) => {
+    await kit.clock.advance(ms)
+    await kit.clock.settle()
+  }
+  await settle()
+  const open = async () => {
+    await $.command.run({ ...COMMAND, args: '' })
+    await settle()
+    await kit.hear({ type: 'listening' })
+  }
+  const say = async (text: string, match?: string) => {
+    await kit.hear({ type: 'heard', text, level: -20, ...(match && { match }) })
+    await settle()
+  }
+  const told = (type: string) => kit.seen.told.filter(one => one.type === type)
+
+  return { ...kit, ran, sets, open, say, told, settle }
+}
+
+test('the helper filters voices only when the setting is on', { options: FILTER }, async ($, on) => {
+  const { seen, open } = await filtering($, on)
+  await open()
+  expect(seen.helpers[0]).toContain('--voice-filter')
+})
+
+test('by default the helper filters nothing', async ($, on) => {
+  const { seen, open } = await filtering($, on)
+  await open()
+  expect(seen.helpers[0]).not.toContain('--voice-filter')
+})
+
+test('the orders about the voice are told apart', () => {
+  for (const [order, texts] of [
+    ['learn', ['Registrá mi voz', 'Aprendé mi voz', 'Volvé a registrar mi voz', 'Learn my voice', 'Relearn my voice']],
+    ['forget-voice', ['Olvidá mi voz', 'Borrá mi voz', 'Forget my voice', 'Delete my voice']],
+    ['filter-on', ['Activá el filtro de voz', 'Turn on the voice filter']],
+    ['filter-off', ['Desactivá el filtro de voz', 'Apagá el filtro', 'Turn off the voice filter']],
+  ] as const) {
+    for (const text of texts) expect(spokenOrder(text)).toBe(order)
+  }
+  expect(spokenOrder('Borrá mi voz del video')).toBeUndefined()
+  expect(spokenOrder('Apagá la voz')).toBe('mute')
+  expect(spokenOrder('Olvidalo')).toBe('discard')
+})
+
+test('the duck asks for each phrase of a voice it learns', async ($, on) => {
+  const { seen, open, say, told, hear, settle } = await filtering($, on)
+  await open()
+  await say('Trabajemos juntos')
+  await say('Learn my voice')
+  expect(told('enrol')).toEqual([{ type: 'enrol', on: true }])
+  const ui = await $.ui.mount(PANE)
+
+  await hear({ type: 'enrol', step: 1, total: 6, style: 'normal' })
+  await settle()
+  expect(lastSaid(seen.told)).toMatch(/In your everyday voice, say: /)
+  await hear({ type: 'enrol', step: 3, total: 6, style: 'loud' })
+  expect(lastSaid(seen.told)).toMatch(/Loudly, say: /)
+  await hear({ type: 'enrol', step: 5, total: 6, style: 'soft', retry: 'short' })
+  expect(lastSaid(seen.told)).toMatch(/too short.*Softly, say: /)
+  expect(await ui.find({ type: 'Text', text: /Learning your voice · 5 of 6 · soft/ })).toBeDefined()
+
+  await hear({ type: 'enrol-off' })
+  expect(lastSaid(seen.told)).toMatch(/I kept nothing/)
+  expect(await ui.find({ type: 'Text', text: /Learning your voice/ })).toBeUndefined()
+  expect(seen.task).toEqual([])
+  expect(seen.forks).toEqual([])
+  await ui.unmount()
+})
+
+test('a learned voice turns the filter on, and the microphone comes back', async ($, on) => {
+  const stored: Record<string, unknown> = {}
+  const { open, hear, sets, settle, seen } = await filtering($, on, stored)
+  await open()
+  await hear({ type: 'enrolled' })
+  await settle()
+  expect(lastSaid(seen.told)).toMatch(/I know your voice/)
+  expect(sets).toEqual([])
+  const id = (seen.told.filter(one => one.type === 'say').at(-1) as { id?: number }).id
+  await hear({ type: 'spoken', id })
+  await settle()
+  expect(sets).toEqual([['duckie.voiceFilter', true]])
+})
+
+test('after a setting reloads it, the microphone opens again', async ($, on) => {
+  const { seen, settle } = await filtering($, on, { reopen: { id: 's1', at: 0, isResting: false } })
+  await settle()
+  expect(seen.told.filter(one => one.type === 'listen')).toEqual([{ type: 'listen', on: true }])
+})
+
+const PERMIT = { type: 'heard', text: 'Sí, permitilo', level: -20 }
+
+test('with the filter, only a sure match allows, and any one denies', { options: FILTER }, async ($, on) => {
+  const { seen, open, hear, settle } = await filtering($, on)
+  await open()
+  const first = $.classic.PermissionRequest(RM as never)
+  await settle()
+  for (const match of ['maybe', 'low']) {
+    await hear({ ...PERMIT, match })
+    await settle()
+    expect(lastSaid(seen.told)).toMatch(/not sure it is you/)
+  }
+  await hear({ ...PERMIT, match: 'sure' })
+  expect((await first).decision).toEqual({ behavior: 'allow' })
+
+  const second = $.classic.PermissionRequest(RM as never)
+  await settle()
+  await hear({ type: 'heard', text: 'No', level: -20, match: 'low' })
+  expect((await second).decision).toEqual({ behavior: 'deny' })
+})
+
+test('only the owner\'s own voice forgets it or lifts the filter', { options: FILTER }, async ($, on) => {
+  const { seen, open, say, told, hear, sets, settle } = await filtering($, on)
+  await open()
+  for (const text of ['Forget my voice', 'Learn my voice', 'Turn off the voice filter']) {
+    await say(text, 'low')
+    expect(lastSaid(seen.told)).toMatch(/only when I am sure it is you/)
+  }
+  expect(told('forget')).toEqual([])
+  expect(told('enrol')).toEqual([])
+  await say('Forget my voice', 'sure')
+  expect(told('forget')).toEqual([{ type: 'forget' }])
+  expect(sets).toEqual([])
+  await say('Turn off the voice filter', 'sure')
+  const id = (seen.told.filter(one => one.type === 'say').at(-1) as { id?: number }).id
+  await hear({ type: 'spoken', id })
+  await settle()
+  expect(sets).toEqual([['duckie.voiceFilter', false]])
+})
+
+test('the pane tells of voices it ignores, and of the way back', { options: FILTER }, async ($, on) => {
+  const { seen, open, hear, settle } = await filtering($, on)
+  await open()
+  const ui = await $.ui.mount(PANE)
+  const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  await hear({ type: 'voiceprint', state: 'none' })
+  expect(await shows(/no voice is learned/)).toBe(true)
+  await hear({ type: 'voiceprint', state: 'learned' })
+  expect(await shows(/no voice is learned/)).toBe(false)
+
+  await hear({ type: 'hearing' })
+  await hear({ type: 'stranger', level: -20, inARow: 1 })
+  await settle()
+  expect(await shows(/ignored, not your voice/)).toBe(true)
+  expect(await shows(/I hear you/)).toBe(false)
+  expect(await shows(/it's me, Duckie, let me in/)).toBe(false)
+  await hear({ type: 'stranger', level: -20, inARow: 3 })
+  expect(await shows(/it's me, Duckie, let me in/)).toBe(true)
+  expect(seen.forks).toEqual([])
+
+  await hear({ type: 'lifted' })
+  await settle()
+  expect(lastSaid(seen.told)).toMatch(/every voice through/)
+  expect(await shows(/Every voice gets through/)).toBe(true)
+  await ui.unmount()
+})
+
+test('asked to filter again, a lifted filter is put back', { options: FILTER }, async ($, on) => {
+  const { open, say, told, hear, sets } = await filtering($, on)
+  await open()
+  await hear({ type: 'lifted' })
+  await say('Turn on the voice filter', 'low')
+  expect(told('filter')).toEqual([{ type: 'filter' }])
+  expect(sets).toEqual([])
+})
+
+test('the voice is learned and forgotten by command too', async ($, on) => {
+  const { told, hear, settle, seen } = await filtering($, on)
+  await $.command.run({ ...COMMAND, args: 'learn' })
+  await settle()
+  expect(told('listen').length).toBe(1)
+  expect(told('enrol')).toEqual([{ type: 'enrol', on: true }])
+  await $.command.run({ ...COMMAND, args: 'forget' })
+  expect(told('forget')).toEqual([{ type: 'forget' }])
+  await hear({ type: 'forgotten' })
+  await settle()
+  expect(lastSaid(seen.told)).toMatch(/forgot your voice/)
+  expect(seen.forks).toEqual([])
+})
+
+test('learning with no model downloads it first, then goes on', async ($, on) => {
+  const { open, say, hear, ran, told, settle } = await filtering($, on)
+  await open()
+  await say('Learn my voice')
+  await hear({ type: 'enrol-missing' })
+  await settle()
+  expect(ran[0]?.at(-1)).toBe('filter')
+  expect(told('enrol').length).toBe(2)
+})
+
+test('setup downloads the voice model when the filter is on', { options: FILTER }, async ($, on) => {
+  const { ran, settle } = await filtering($, on)
+  await $.command.run({ ...COMMAND, args: 'setup' })
+  await settle()
+  expect(ran[0]?.slice(-2)).toEqual(['en', 'filter'])
+})
+
+test('a permission asked while learning stops the learning', async ($, on) => {
+  const { open, hear, told, settle } = await filtering($, on)
+  await open()
+  await hear({ type: 'enrol', step: 1, total: 6, style: 'normal' })
+  void $.classic.PermissionRequest(RM as never)
+  await settle()
+  expect(told('enrol')).toEqual([{ type: 'enrol', on: false }])
 })

@@ -37,7 +37,29 @@ export type Lines = {
   dropped: string
   /** They asked for time to think. */
   takeYourTime: string
+  /** Asks for one phrase of the voice it is learning. */
+  enrolAsk: (step: number, style: VoiceStyle) => string
+  /** Why it asks for the same one again. */
+  enrolRetry: Readonly<Record<Retry, string>>
+  enrolStopped: string
+  enrolDownload: string
+  enrolled: string
+  /** The same when this turns the filter on. */
+  enrolledOn: string
+  forgot: string
+  filterOn: string
+  filterOff: string
+  filterNobody: string
+  filterInSettings: string
+  /** A permission said by a voice it is not sure of. */
+  notSure: string
+  /** Asked to change whose voice counts, by a voice it is not sure of. */
+  onlyYou: string
+  lifted: string
 }
+
+export type VoiceStyle = 'normal' | 'loud' | 'soft'
+export type Retry = 'short' | 'quiet' | 'different' | 'restart'
 
 export const ENGLISH: Lines = {
   manners: {
@@ -74,6 +96,36 @@ export const ENGLISH: Lines = {
   fixed: 'Fixed.',
   dropped: 'I took out the last part.',
   takeYourTime: 'Take your time.',
+  enrolAsk: (step, style) =>
+    `${{ normal: 'In your everyday voice', loud: 'Loudly', soft: 'Softly' }[style]}, say: ${
+      [
+        'this is my everyday voice, the one I use to chat.',
+        'yes, allow it, you have my permission. No, do not allow it.',
+        'this is my loud voice, so you hear me over the noise at home!',
+        'yes, allow it right now! Stop the task and let us start again!',
+        'this is my soft voice, for when I do not want to bother anyone.',
+        'yes, allow it. I speak quietly so that others can sleep.',
+      ][step - 1] ?? ''
+    }`,
+  enrolRetry: {
+    short: 'That was too short.',
+    quiet: 'I could hardly hear you.',
+    different: 'That one did not sound like the others.',
+    restart: 'Let us start over.',
+  },
+  enrolStopped: 'Okay, I stopped learning your voice, and I kept nothing.',
+  enrolDownload: 'One moment: I am downloading what I need to know your voice.',
+  enrolled: 'Done, I know your voice.',
+  enrolledOn: 'Done, I know your voice. From now on I only listen to you.',
+  forgot: 'I forgot your voice. Now I hear everyone.',
+  filterOn: 'Voice filter on.',
+  filterOff: 'Voice filter off: I hear everyone.',
+  filterNobody: 'I have not learned your voice yet. Say "learn my voice".',
+  filterInSettings: 'I could not change that setting. It is under "Voice filter" in the settings.',
+  notSure: 'I am not sure it is you. Say it again, a little longer, or say "no".',
+  onlyYou: 'I do that only when I am sure it is you.',
+  lifted:
+    'Okay, I am letting every voice through. I still allow nothing unless I am sure it is you.',
 }
 
 const SPANISH: Lines = {
@@ -111,6 +163,35 @@ const SPANISH: Lines = {
   fixed: 'Corregido.',
   dropped: 'Saqué lo último.',
   takeYourTime: 'Dale, pensalo tranquilo.',
+  enrolAsk: (step, style) =>
+    `${{ normal: 'Con tu voz de siempre', loud: 'Fuerte', soft: 'Bajito' }[style]}, decí: ${
+      [
+        'esta es mi voz de todos los días, la que uso para conversar.',
+        'sí, permitilo, te doy permiso. No, no lo permito.',
+        '¡esta es mi voz fuerte, para que me oigas con ruido en la casa!',
+        '¡sí, permitilo ahora mismo! ¡Pará la tarea y volvamos a empezar!',
+        'esta es mi voz suave, para cuando no quiero molestar a nadie.',
+        'sí, permitilo. Hablo bajito para que los demás puedan dormir.',
+      ][step - 1] ?? ''
+    }`,
+  enrolRetry: {
+    short: 'Fue muy corto.',
+    quiet: 'Casi no te escuché.',
+    different: 'Esa no sonó como las otras.',
+    restart: 'Empecemos de nuevo.',
+  },
+  enrolStopped: 'Listo, dejé de aprender tu voz y no guardé nada.',
+  enrolDownload: 'Un momento: estoy bajando lo que necesito para reconocer tu voz.',
+  enrolled: 'Listo, ya conozco tu voz.',
+  enrolledOn: 'Listo, ya conozco tu voz. Desde ahora te escucho solo a vos.',
+  forgot: 'Olvidé tu voz. Ahora escucho a todos.',
+  filterOn: 'Filtro de voz activado.',
+  filterOff: 'Filtro de voz desactivado: escucho a todos.',
+  filterNobody: 'Todavía no aprendí tu voz. Decí "registrá mi voz".',
+  filterInSettings: 'No pude cambiar ese ajuste. Está en "Voice filter", en la configuración.',
+  notSure: 'No estoy seguro de que seas vos. Repetilo, un poco más largo, o decí "no".',
+  onlyYou: 'Eso lo hago solo cuando estoy seguro de que sos vos.',
+  lifted: 'Bueno, dejo pasar todas las voces. Igual no permito nada si no estoy seguro de que sos vos.',
 }
 
 const OWN: Readonly<Record<string, Lines>> = { en: ENGLISH, es: SPANISH }

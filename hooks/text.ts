@@ -71,7 +71,10 @@ export const plain = (text: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do' | 'send' | 'discard' | Detail
+export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do' | 'send' | 'discard' | Detail | VoiceOrder
+
+/** About the voice filter: whose voice the duck obeys. */
+export type VoiceOrder = 'learn' | 'forget-voice' | 'filter-on' | 'filter-off'
 
 const LEAD = '(?:(?:bueno|listo|ok|dale|perfecto|genial|okay|great|now|hey|duckie) )*'
 // Phrases, since single words often transcribe wrong. Where a slip is common the
@@ -80,6 +83,10 @@ const HAND = '(pasa|manda|lleva|conta|cuenta)(le|lo|selo)?( a claude)?'
 // The task, as English speakers call it.
 const TASK = '(the |our )?(current |main )?(task|conversation|chat)'
 const ORDERS: readonly (readonly [Order, RegExp])[] = [
+  ['learn', /((volve|vuelve) a )?(registra|registrar|aprende|aprendete|aprender|memoriza|guarda) mi voz|(re ?)?(learn|register|remember|enroll?) my voice/],
+  ['forget-voice', /(olvida|olvidate de|borra|elimina) mi voz|(forget|delete|erase|remove) my voice/],
+  ['filter-on', /(activa|prende|enciende|pone) el filtro( de voz(es)?)?|(turn|switch) (on the voice filter|the voice filter (back )?on)|filter (the )?voices( again)?/],
+  ['filter-off', /(desactiva|apaga|quita|saca) el filtro( de voz(es)?)?|(turn|switch) (off the voice filter|the voice filter off)|stop filtering( voices)?/],
   ['mute', /silencia(te|r)( \w+)?|(quedate|ponete|ponte) (callad[oa]|mud[oa]|sin voz|en silencio)|(contesta|contestame|responde|respondeme) (solo )?por escrito|(apaga|quita|saca) la voz/],
   ['unmute', /(activa|prende|enciende|recupera) la voz|(volve|vuelve) a hablar|ya (podes|puedes) hablar|habla de nuevo/],
   ['back', /(volvamos|volver|volve|vuelve|regresemos|regresa) a la tarea/],

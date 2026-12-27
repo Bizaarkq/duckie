@@ -47,7 +47,15 @@ export type Duck = {
   micAt: { name: string; text: string } | null
   ears: Ears
   /** The last sound's loudness in dBFS, and whether it was taken as speech. */
-  sound: { level: number; isVoice: boolean } | null
+  sound: { level: number; isVoice: boolean; isStranger?: boolean } | null
+  /** Whether a voice is learned, as the helper says; '' while the filter is off. */
+  voiceprint: '' | 'none' | 'learned'
+  /** Voices ignored in a row. */
+  ignored: number
+  /** The owner asked to be let through, so every voice passes. */
+  isLifted: boolean
+  /** The phrase asked for, while a voice is learned. */
+  enrol: { step: number; total: number; style: 'normal' | 'loud' | 'soft' } | null
   isThinking: boolean
   isSpeaking: boolean
   /** What is being told, when it is a summary. */

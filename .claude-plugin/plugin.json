@@ -48,6 +48,12 @@
       "description": "For talking without ever touching the keyboard. The microphone opens with the session and, instead of closing, rests until you say hello and the duck's name. Resting, it transcribes on your computer what it hears to know if you called, and drops the rest.",
       "default": false
     },
+    "voiceFilter": {
+      "type": "boolean",
+      "title": "Voice filter",
+      "description": "Obey only your own voice: other people, music and games are ignored. Say \"learn my voice\" to teach it, which also turns this on. Not a security lock: a recording or a copy of your voice can pass.",
+      "default": false
+    },
     "phrases": {
       "type": "string",
       "title": "Phrases",

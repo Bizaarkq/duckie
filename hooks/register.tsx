@@ -5,7 +5,7 @@ import type { Chat, Duck } from '../types'
 import { drawDuck, drawNest, drawWaves, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
 import { ENGLISH, hasLines, linesIn } from './lines'
-import type { Lines } from './lines'
+import type { Lines, Retry, VoiceStyle } from './lines'
 import { isGoodbye, mannersPrompt, ownManners, parseManners } from './manners'
 import type { Manners } from './manners'
 import { codeIn, optionsOf } from './options'
@@ -31,7 +31,7 @@ import {
   spokenOrder,
   summaryPrompt,
 } from './text'
-import type { Detail } from './text'
+import type { Detail, VoiceOrder } from './text'
 import { beforeWait } from './wait'
 import { choiceIn, isRepeat, permissionIn } from './answer'
 import type { Question } from './answer'
@@ -67,6 +67,10 @@ const START: Duck = {
   micAt: null,
   ears: 'off',
   sound: null,
+  voiceprint: '',
+  ignored: 0,
+  isLifted: false,
+  enrol: null,
   isThinking: false,
   isSpeaking: false,
   telling: null,
@@ -80,7 +84,7 @@ const START: Duck = {
 }
 
 const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
-  shape: 'duck-9',
+  shape: 'duck-10',
 })
 
 // Apart from the duck, so a frame of animation never races a real change.
@@ -106,6 +110,12 @@ const MIC_STALE_MS = 25_000
 const CALL_CHECK_MS = 1000
 // Between tries to have the microphone back, with no hands to open it.
 const EAR_RETRY_MS = 10_000
+// Changing a setting reloads the plugin, which closes the microphone: a note
+// to open it again, good for this long.
+const REOPEN = 'reopen'
+const REOPEN_MS = 30_000
+// A setting waits for the duck to say so, this long at the most.
+const SWITCH_MS = 20_000
 // Of what a tool will do, as much as is worth hearing.
 const TOLD_LENGTH = 160
 const WAITING_CHECK_MS = 10_000
@@ -167,6 +177,8 @@ type Settings = {
   minLevel: number
   /** Never needs a key: the microphone rests instead of closing. */
   isHandsFree: boolean
+  /** Only the owner's voice is obeyed. */
+  isFiltering: boolean
   isAnimated: boolean
   readsAll: boolean
   /** Empty for the session's own. */
@@ -188,6 +200,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   minLevel: Number(options.minLevel) || -45,
   sendPause: (Number(options.sendPause) || 4) * 1000,
   isHandsFree: options.handsFree === true,
+  isFiltering: options.voiceFilter === true,
   isAnimated: options.animation !== false,
   readsAll: options.fullContext === true,
   model: String(options.model ?? '').trim(),
@@ -225,6 +238,8 @@ let place = ''
 let sessionId = ''
 let hasTitle = false
 let isInstalling = false
+// The voice filter's setting, waiting to change until the duck has said so.
+let filterWanted: boolean | undefined
 let isRobotSpeaking = false
 let lastSaid = ''
 
@@ -247,7 +262,7 @@ let lastEarTry = -Infinity
 type Ask = {
   told: () => string
   /** What the duck says back; undefined when those words answer nothing. */
-  take: (text: string) => string | undefined
+  take: (text: string, isSure: boolean) => string | undefined
 }
 
 // One is told at a time, in the order they came.
@@ -393,6 +408,7 @@ const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
         '--call-name',
         settings.name,
         ...(settings.isHandsFree ? ['--hands-free'] : []),
+        ...(settings.isFiltering ? ['--voice-filter'] : []),
       ],
     })
     helper = token
@@ -457,7 +473,9 @@ const hear = async ($: EngineInterface, token: Helper) => {
   if (helper === token) {
     helper = undefined
     // The session itself may be what ended.
-    await set($, { ears: 'off', isSpeaking: false }).catch(() => undefined)
+    await set($, { ears: 'off', isSpeaking: false, enrol: null, isLifted: false }).catch(
+      () => undefined,
+    )
   }
 }
 
@@ -469,6 +487,14 @@ type News = {
   level?: number
   bar?: number
   name?: string
+  /** How sure the helper is that the owner said it; none with no filter. */
+  match?: 'sure' | 'maybe' | 'low'
+  inARow?: number
+  state?: Duck['voiceprint']
+  step?: number
+  total?: number
+  style?: VoiceStyle
+  retry?: Retry
 }
 
 const obey = async ($: EngineInterface, news: News) => {
@@ -494,14 +520,35 @@ const obey = async ($: EngineInterface, news: News) => {
     return
   }
 
+  if (news.type === 'stranger') {
+    await update($, live, () => '')
+    const { isListening, ears } = await set($, {
+      sound: { level: news.level ?? -100, isVoice: false, isStranger: true },
+      ignored: news.inARow ?? 0,
+    })
+
+    // What is not sent yet waits on: their words are not the person's.
+    if (isListening && ears !== 'standby') {
+      await set($, { ears: 'on' })
+      await waitToSend($)
+    }
+
+    return
+  }
+
+  if (await obeyVoice($, news)) {
+    return
+  }
+
   if (news.type === 'woken') {
     const words = news.text ?? ''
     await set($, { isListening: true, ears: 'on', problem: '' })
 
     if (words === '') {
-      await say($, await oneOf($, manners.hello))
+      const { isLifted } = await read($, duck)
+      await say($, isLifted && !isOwner(news) ? linesIn(language).lifted : await oneOf($, manners.hello))
     } else {
-      await follow($, words)
+      await follow($, words, isOwner(news))
     }
 
     return
@@ -510,6 +557,7 @@ const obey = async ($: EngineInterface, news: News) => {
   if (news.level !== undefined) {
     await set($, {
       sound: { level: news.level, isVoice: news.type === 'heard' },
+      ignored: 0,
     })
   }
 
@@ -543,9 +591,10 @@ const obey = async ($: EngineInterface, news: News) => {
   } else if (news.type === 'heard' && news.text) {
     const { text } = news
     await set($, { ears: 'on' })
-    await follow($, text)
+    await follow($, text, isOwner(news))
   } else if (news.type === 'spoken' && news.id === utterance) {
     await set($, { isSpeaking: false, telling: null })
+    await applyFilter($)
   } else if (news.type === 'idle') {
     // Never in silence: they may still believe it hears them.
     if (settings.isHandsFree) {
@@ -566,6 +615,156 @@ const obey = async ($: EngineInterface, news: News) => {
     await trouble($, news.message ?? '')
   }
 }
+
+// With no filter nothing tells voices apart, and typed words are the person's.
+const isOwner = (news: News): boolean => news.match === undefined || news.match === 'sure'
+
+/** What the helper says about voices; false for any other news. */
+const obeyVoice = async ($: EngineInterface, news: News): Promise<boolean> => {
+  const lines = linesIn(language)
+
+  if (news.type === 'voiceprint') {
+    await set($, { voiceprint: news.state ?? '' })
+  } else if (news.type === 'enrol') {
+    const { step = 1, total = 6, style = 'normal', retry } = news
+    // What was not sent yet waits for the learning to end.
+    await stopCount($)
+    await set($, { enrol: { step, total, style } })
+    const again = retry ? `${lines.enrolRetry[retry]} ` : ''
+    await say($, `${again}${lines.enrolAsk(step, style)}`)
+  } else if (news.type === 'enrol-off') {
+    await set($, { enrol: null })
+    await say($, lines.enrolStopped)
+    await waitToSend($)
+  } else if (news.type === 'enrol-missing') {
+    if (!isInstalling) {
+      await say($, lines.enrolDownload)
+      $.clock.after(0, async () => {
+        if (await install($, voiceName, true)) await learn($)
+      })
+    }
+  } else if (news.type === 'enrolled') {
+    await set($, { enrol: null, isLifted: false, ignored: 0 })
+
+    if (settings.isFiltering) {
+      await say($, lines.enrolled)
+    } else {
+      // They asked to be known by their voice, so the filter goes on.
+      await switchFilter($, true, lines.enrolledOn)
+    }
+
+    await waitToSend($)
+  } else if (news.type === 'forgotten') {
+    await set($, { voiceprint: 'none', isLifted: false, ignored: 0 })
+    await say($, lines.forgot)
+  } else if (news.type === 'lifted') {
+    const { ears } = await set($, { isLifted: true, ignored: 0 })
+
+    // Resting, the call that follows says it.
+    if (ears !== 'standby') {
+      await set($, { ears: 'on' })
+      await say($, lines.lifted)
+      await waitToSend($)
+    }
+  } else {
+    return false
+  }
+
+  return true
+}
+
+/** Asks the helper to learn the voice, with the microphone open. */
+const learn = async ($: EngineInterface) => {
+  await listen($)
+  await tell($, { type: 'enrol', on: true })
+}
+
+/** Says `line`, and then changes the setting, which reloads the plugin. */
+const switchFilter = async ($: EngineInterface, on: boolean, line: string) => {
+  filterWanted = on
+  await say($, line)
+  const { isSpeaking, isMuted } = await read($, duck)
+
+  if (isSpeaking && !isMuted && settings.hasVoice) {
+    $.clock.after(SWITCH_MS, () => void applyFilter($))
+  } else {
+    await applyFilter($)
+  }
+}
+
+const applyFilter = async ($: EngineInterface) => {
+  if (filterWanted === undefined) {
+    return
+  }
+
+  const value = filterWanted
+  filterWanted = undefined
+  const { isListening, ears } = await read($, duck)
+
+  if (isListening || ears === 'standby') {
+    await $.store.set(REOPEN, {
+      id: sessionId,
+      at: await $.clock.now(),
+      isResting: ears === 'standby',
+    })
+  }
+
+  const done = await $.config
+    .set({ key: 'duckie.voiceFilter', value })
+    .catch(() => ({ deny: 'failed' }))
+
+  if (done.deny !== undefined) {
+    await $.store.delete(REOPEN)
+    await say($, linesIn(language).filterInSettings)
+  }
+}
+
+type Reopen = { id: string; at: number; isResting: boolean }
+
+const isReopen = (value: unknown): value is Reopen =>
+  typeof value === 'object' && value !== null && 'id' in value && 'at' in value
+
+/** The note left before a reload, when it is this session's and still fresh. */
+const toReopen = async ($: EngineInterface): Promise<Reopen | undefined> => {
+  const note = await $.store.get(REOPEN)
+
+  if (!isReopen(note) || note.id !== sessionId) {
+    return undefined
+  }
+
+  await $.store.delete(REOPEN)
+
+  return (await $.clock.now()) - note.at < REOPEN_MS ? note : undefined
+}
+
+/** Orders about whose voice counts. Loosening that takes being sure it is them. */
+const obeyVoiceOrder = async ($: EngineInterface, order: VoiceOrder, isSure: boolean) => {
+  const lines = linesIn(language)
+  const { voiceprint } = await read($, duck)
+
+  if (order !== 'filter-on' && !isSure) {
+    await say($, lines.onlyYou)
+  } else if (order === 'learn') {
+    await learn($)
+  } else if (order === 'forget-voice') {
+    await tell($, { type: 'forget' })
+  } else if (order === 'filter-off') {
+    if (settings.isFiltering) {
+      await switchFilter($, false, lines.filterOff)
+    } else {
+      await say($, lines.filterOff)
+    }
+  } else if (!settings.isFiltering) {
+    await switchFilter($, true, lines.filterOn)
+  } else {
+    await tell($, { type: 'filter' })
+    await set($, { isLifted: false })
+    await say($, voiceprint === 'none' ? lines.filterNobody : lines.filterOn)
+  }
+}
+
+const isVoiceOrder = (order: unknown): order is VoiceOrder =>
+  order === 'learn' || order === 'forget-voice' || order === 'filter-on' || order === 'filter-off'
 
 /** Decides what words heard are for: the duck, the branch or the task. */
 type Call = { to: string; at: number; isListening: boolean; isPairing: boolean }
@@ -712,8 +911,8 @@ const answerCall = async ($: EngineInterface) => {
   }
 }
 
-const follow = async ($: EngineInterface, text: string) => {
-  if (await answerAsk($, text)) {
+const follow = async ($: EngineInterface, text: string, isSure = true) => {
+  if (await answerAsk($, text, isSure)) {
     return
   }
 
@@ -742,7 +941,9 @@ const follow = async ($: EngineInterface, text: string) => {
   }
 
   // In a side talk "tell me more" is about the talk: it goes on as a question.
-  if (isDetail(order) && branch.length === 0 && report !== '') {
+  if (isVoiceOrder(order)) {
+    await obeyVoiceOrder($, order, isSure)
+  } else if (isDetail(order) && branch.length === 0 && report !== '') {
     await summarize($, order)
   } else if (order === 'mute') {
     await say($, await oneOf($, manners.muted))
@@ -798,11 +999,21 @@ const tellAsk = async ($: EngineInterface) => {
     await listen($)
   }
 
+  // Learning a voice takes every word, so the answer could never come.
+  if ((await read($, duck)).enrol !== null) {
+    await set($, { enrol: null })
+    await tell($, { type: 'enrol', on: false })
+  }
+
   await say($, first.told())
 }
 
 /** Takes words as the answer Claude waits for; false when they are not one. */
-const answerAsk = async ($: EngineInterface, text: string): Promise<boolean> => {
+const answerAsk = async (
+  $: EngineInterface,
+  text: string,
+  isSure: boolean,
+): Promise<boolean> => {
   const [first] = asks
 
   if (first === undefined) {
@@ -815,7 +1026,7 @@ const answerAsk = async ($: EngineInterface, text: string): Promise<boolean> => 
     return true
   }
 
-  const reply = first.take(text)
+  const reply = first.take(text, isSure)
 
   if (reply !== undefined) {
     await say($, reply)
@@ -896,11 +1107,12 @@ const askPermission = async (
   const end = () => void $.process.send({ token, text: '.\n' }).catch(() => undefined)
   const ask: Ask = {
     told: () => `${lines.mayI(tool, deedOf(input))} ${lines.howToAllow}`,
-    take: text => {
+    take: (text, isSure) => {
       const said = permissionIn(text)
 
       if (said === undefined) return undefined
       if (said === 'unsure') return lines.howToAllow
+      if (said === 'allow' && !isSure) return lines.notSure
 
       decision = said
       end()
@@ -1142,14 +1354,24 @@ const catalog = async ($: EngineInterface, ...args: string[]) => {
 }
 
 /** Installs what is missing for a voice, then talks with it. */
-const install = async ($: EngineInterface, name: string) => {
+const install = async (
+  $: EngineInterface,
+  name: string,
+  withFilter = settings.isFiltering,
+): Promise<boolean> => {
   isInstalling = true
   let trail = ''
   let code: number | null = null
 
   try {
     const run = $.process.spawn({
-      argv: ['bash', `${$.plugin.root}/bin/setup.sh`, name, language],
+      argv: [
+        'bash',
+        `${$.plugin.root}/bin/setup.sh`,
+        name,
+        language,
+        ...(withFilter ? ['filter'] : []),
+      ],
     })
 
     for await (const { text } of run) {
@@ -1166,7 +1388,7 @@ const install = async ($: EngineInterface, name: string) => {
   if (code !== 0) {
     $.ui.toast(`I could not install the voice: ${trail.trim()}`)
 
-    return
+    return false
   }
 
   voiceName = name
@@ -1179,6 +1401,8 @@ const install = async ($: EngineInterface, name: string) => {
   await restart($)
   $.ui.toast(`Voice ready: ${/Ready: (\S+)/.exec(trail)?.[1] ?? name}`)
   await say($, linesIn(language).myVoice(settings.name))
+
+  return true
 }
 
 /** Swaps the helper for one with the current voice, microphone as it was. */
@@ -1413,6 +1637,7 @@ const deafen = async ($: EngineInterface, isResting = false) => {
     sent: '',
     draft: '',
     delivery: 'none',
+    enrol: null,
   })
 
   // Closing is no order to send, and the words are not to be lost either.
@@ -1874,7 +2099,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'duckie',
       description: `Talk with ${name}: ask on the side, or work on the task by voice`,
-      argumentHint: '[question | together | task | summary [brief, medium, points, full] | go | voice | setup | mute | stop]',
+      argumentHint: '[question | together | task | summary [brief, medium, points, full] | go | voice | learn | forget | setup | mute | stop]',
       immediate: true,
     })
     place = (await $.session.root()).split('/').at(-1) ?? ''
@@ -1905,8 +2130,17 @@ export const register: Register = (on, options) => {
       ears: 'off',
       chats: null,
       waiting: [],
-      problem: before.isListening && !settings.isHandsFree ? RELOADED : '',
+      voiceprint: '',
+      ignored: 0,
+      isLifted: false,
+      enrol: null,
+      problem: '',
     })
+    const reopen = await toReopen($)
+
+    if (before.isListening && !settings.isHandsFree && !reopen) {
+      await set($, { problem: RELOADED })
+    }
     await update($, live, () => '')
     await release($)
 
@@ -1918,6 +2152,10 @@ export const register: Register = (on, options) => {
 
     if (e.isInteractive) {
       void open($)
+    }
+
+    if (reopen) {
+      $.clock.after(0, () => void (reopen.isResting ? standBy($) : listen($)))
     }
 
     return next(e)
@@ -1998,6 +2236,18 @@ export const register: Register = (on, options) => {
     }
 
     await open($)
+
+    if (args === 'learn') {
+      $.clock.after(0, () => void learn($))
+
+      return told(`${name} will ask you for a few short phrases. Say "cancel" to stop.`)
+    }
+
+    if (args === 'forget') {
+      await tell($, { type: 'forget' })
+
+      return told(`${name} is forgetting your voice.`)
+    }
 
     const summary = /^summary(?:\s+(\S+))?$/.exec(args)
 
@@ -2171,14 +2421,17 @@ export const register: Register = (on, options) => {
     }
 
     if (e.agentId === undefined && e.reason === 'answer' && e.answer !== '') {
-      const { isOpen, aim, isPairing } = await update($, duck, old => ({
+      const { isOpen, aim, isPairing, enrol } = await update($, duck, old => ({
         ...old,
         report: e.answer,
         // Something asked in passing gives way to what Claude says.
         branch: old.isPairing && old.aim === 'task' ? [] : old.branch,
       }))
 
-      if (isOpen && e.answer.length >= LONG_REPLY) {
+      // Nothing talks over the phrase it is asking for.
+      if (enrol !== null) {
+        await set($, { hasNews: true })
+      } else if (isOpen && e.answer.length >= LONG_REPLY) {
         $.clock.after(0, () => void summarize($))
       } else if (isPairing && aim === 'task') {
         $.clock.after(0, () => void say($, e.answer))
@@ -2234,11 +2487,14 @@ export const register: Register = (on, options) => {
             <Text dimColor={mood === 'idle' || mood === 'asleep'}>
               {MOOD_TEXT[mood]}
             </Text>
-            {now.isListening && now.ears !== 'off' && now.sound && (
+            {now.isListening && now.ears !== 'off' && now.sound && !now.sound.isStranger && (
               <Text dimColor>
                 {now.sound.isVoice ? 'voice' : 'ignored'} {now.sound.level} dB
                 {' '}(min. {settings.minLevel})
               </Text>
+            )}
+            {now.ears !== 'off' && now.sound?.isStranger && (
+              <Text dimColor>ignored, not your voice</Text>
             )}
             {isSiuuu && <Text color="success">SIUUU!</Text>}
           </Box>
@@ -2248,6 +2504,28 @@ export const register: Register = (on, options) => {
           <Text dimColor>{trail.slice(-4).join(' › ')}</Text>
         )}
         {now.problem !== '' && <Text color="error">{now.problem}</Text>}
+        {now.enrol !== null && (
+          <Box flexDirection="column">
+            <Text bold color="warning">
+              Learning your voice · {now.enrol.step} of {now.enrol.total} · {now.enrol.style}
+            </Text>
+            <Text>{linesIn(language).enrolAsk(now.enrol.step, now.enrol.style)}</Text>
+            <Text dimColor>Say "cancel" to stop. No audio or words are kept.</Text>
+          </Box>
+        )}
+        {settings.isFiltering && now.voiceprint === 'none' && now.enrol === null && (
+          <Text color="warning">
+            Voice filter is on, but no voice is learned, so every voice is heard. Say "learn my voice".
+          </Text>
+        )}
+        {now.isLifted && (
+          <Text color="warning">
+            Every voice gets through. Nothing is allowed by voice unless it is surely yours.
+          </Text>
+        )}
+        {now.ignored >= 3 && now.enrol === null && (
+          <Text color="warning">If it is you, say "it's me, {name}, let me in".</Text>
+        )}
         {now.hasNews && (
           <Text color="success">The current conversation has a new summary.</Text>
         )}

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Installs what Duckie needs to listen and talk, and one voice:
-#   setup.sh [voice] [language]
+#   setup.sh [voice] [language] [filter]
 # With no voice: one already here that speaks the language (en when not given),
 # else its lightest. The first run downloads about 500 MB, more with a bigger
-# voice: they go from 25 to 350 MB.
+# voice: they go from 25 to 350 MB. With `filter`, also the 27 MB model that
+# tells the owner's voice from others.
 # Everything goes under ~/.local/share/duckie: remove that folder to uninstall.
 set -euo pipefail
 
 voice="${1:-}"
 language="${2:-en}"
+filter="${3:-}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${DUCKIE_HOME:-$HOME/.local/share/duckie}"
 release=https://github.com/k2-fsa/sherpa-onnx/releases/download
@@ -67,6 +69,14 @@ if ! node "$here/catalog.mjs" installed | grep -qxF -- "$voice"; then
   found="$(node "$here/catalog.mjs" resolve "$voice")"
   read -r folder url sha <<< "$found"
   unpack "$url" "$home/models/voices/$folder" "$sha"
+fi
+
+speaker=wespeaker_en_voxceleb_resnet34_LM.onnx
+if [ "$filter" = filter ] && [ ! -f "$home/models/$speaker" ]; then
+  # The release name is spelled that way.
+  fetch "$release/speaker-recongition-models/$speaker" "$work/speaker.onnx" \
+    ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b
+  mv "$work/speaker.onnx" "$home/models/$speaker"
 fi
 
 echo "Ready: $voice"

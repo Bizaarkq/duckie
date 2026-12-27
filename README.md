@@ -78,6 +78,8 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 | `/duckie go` | Lists your other chats; `/duckie go billing` goes to the one about billing |
 | `/duckie voice` | Shows your voice and how to change it |
 | `/duckie mute` | Turns the voice off or on |
+| `/duckie learn` | Learns your voice, for the [voice filter](#only-your-voice) |
+| `/duckie forget` | Deletes what it learned of your voice |
 | `/duckie stop` | Stops talking and listening, and keeps the side talk |
 
 It greets you when the microphone is open: talk from then on. There is nothing to press: it answers when you pause. Talk over it to interrupt it.
@@ -141,6 +143,9 @@ Then the pane tells you where they are:
 | "mute yourself", "turn on your voice" | "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |
 | "let's go to Duckie billing", "take me to the billing chat" | "vamos con Duckie facturas", "llevame al chat de facturas" | Goes to that chat |
 | "show me my chats" | "mostrame los chats" | Lists your other chats |
+| "learn my voice" | "registrá mi voz" | [Learns your voice](#only-your-voice) and turns the filter on |
+| "forget my voice" | "olvidá mi voz" | Deletes what it learned |
+| "turn off the voice filter", "turn on the voice filter" | "desactivá el filtro de voz", "activá el filtro de voz" | Hears everyone, or only you again |
 
 Both work whatever your language is. Single words often transcribe wrong: prefer the phrases. In a side talk you can also type them.
 
@@ -157,6 +162,32 @@ Turn on "Hands free" in `/config` once, and from then on your voice is enough:
 While it rests, Duckie transcribes the start of what it hears to know if you called it, on your computer. The rest is dropped: it is not shown, kept or sent. Your system shows the microphone in use all that time. With several sessions open, one of them has it.
 
 Starting the terminal and Claude Code by voice is up to your operating system.
+
+## Only your voice
+
+With the voice filter, Duckie obeys you and ignores other people, music and games. It is off until you ask for it: say "learn my voice" ("registrá mi voz"), or turn on "Voice filter" in `/config`.
+
+The duck asks for six short phrases, two in your everyday voice, two loud and two soft, and asks again for one it could not use. Say "cancel" ("cancelar") to stop. What you say meanwhile goes nowhere. The first time, it downloads a 27 MB model.
+
+From then on, another voice is not transcribed for anyone: nothing is sent or shown, it does not cut the duck off and does not wake it. The pane says "ignored, not your voice".
+
+- **Allowing a permission takes a close match.** When it is not sure it is you, it asks you to say it again. A plain "no" or "stop" is taken from a voice that is only a little like yours. The same close match is needed to change whose voice counts: learning again, forgetting, or turning the filter off.
+- **Very short phrases are weak evidence.** A single word often says too little about who spoke. Prefer whole sentences: "yes, sure, I allow it" passes more easily than a word.
+- **It does not judge whether a voice is human.** An electrolarynx or a synthetic voice is learned like any other.
+
+### If it stops recognizing you
+
+A cold, another microphone or an illness changes a voice. When you have been ignored a few times in a row, say "it's me, Duckie, let me in" ("soy yo, Duckie, dejame pasar"). Every voice is then heard, until Duckie restarts or you say "turn on the voice filter".
+
+Anyone can say that phrase, so it opens no more than this: a permission is still allowed only by a voice that matches yours, and only that voice can teach it a new one or turn the filter off. The price: if your voice changed for good, you can still talk, work and say no, but to allow by voice again you need the keyboard once (`/duckie forget`, then say "learn my voice").
+
+### What it keeps
+
+One file, `~/.local/share/duckie/voiceprint.json`, readable only by you: six lists of numbers that describe how your voice sounds, and which model made them. No audio and no words.
+
+### What it is not
+
+It is not a lock. A recording or a clone of your voice can pass, and so can a voice much like yours, above all in a short phrase. Two people using the same model of electrolarynx sound more alike than two natural voices. Loud speakers that mix the duck's voice or a game with yours make it harder to recognize you.
 
 ## What it is up to
 
@@ -256,7 +287,7 @@ To move between them, press "Other chats" in the pane, or say "let's go to Ducki
 
 ## Settings
 
-In `/config`, search for "duckie": name, key points (1 to 7; try 7), how much it tells, reading aloud, voice speed, the pause before it answers, the longer one before it sends, and the quietest voice it takes for yours.
+In `/config`, search for "duckie": name, key points (1 to 7; try 7), how much it tells, reading aloud, voice speed, the pause before it answers, the longer one before it sends, the quietest voice it takes for yours, and the voice filter.
 
 If noises interrupt the duck, or it misses you, compare the level the pane shows for each sound with "Quietest voice (dB)" and set it between your voice and the noise.
 
@@ -278,13 +309,13 @@ Working together costs what typing the same messages would, plus the summaries. 
 
 - The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech, saying so. With "Hands free" on, which is off unless you choose it, it opens with the session and rests instead of closing.
 - Audio is never stored and never leaves your machine. The transcribed text goes to Claude, and that includes other people talking nearby.
-- A permission can be allowed by any voice the microphone hears saying the whole phrase, not only yours. Mind that with others around.
+- A permission can be allowed by any voice the microphone hears saying the whole phrase, unless the [voice filter](#only-your-voice) is on, and even then a recording of yours can pass. Mind that with others around.
 - While working together, the task acts on what it hears under your session's permission mode. Avoid bypass mode for anything delicate.
 - Side talks have no tools: the duck answers from the conversation and reads no files.
 
 ## Uninstall
 
-Remove the plugin with `/plugin`, and the folder `~/.local/share/duckie`.
+Remove the plugin with `/plugin`, and the folder `~/.local/share/duckie`, which also holds what it learned of your voice.
 
 ## Develop
 
@@ -292,7 +323,7 @@ Remove the plugin with `/plugin`, and the folder `~/.local/share/duckie`.
 claude --plugin-dir .
 claude plugin validate .
 claude plugin test .
-node --test bin/flock.test.mjs
+node --test bin/*.test.mjs
 ```
 
 ## How it was made
@@ -301,7 +332,7 @@ Duckie was built in one long conversation in Claude Code. [Bizaarkq](https://git
 
 ## Credits
 
-[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), which contains [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3.0). They are downloaded at setup, not included here.
+[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [WeSpeaker ResNet34-LM](https://github.com/wenet-e2e/wespeaker), trained on VoxCeleb (CC BY 4.0), for the voice filter · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), which contains [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3.0). They are downloaded at setup, not included here.
 
 Some Piper voices do not allow commercial use, and a few state no clear license. If you use Duckie at work, check the [model card](https://huggingface.co/rhasspy/piper-voices) of your voice.
 

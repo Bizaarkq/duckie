@@ -4,12 +4,20 @@
 // It reads one JSON object per line and answers the same way:
 //   in:  { type: 'listen', on }  { type: 'say', id, text, isLast }  { type: 'hush' }
 //        { type: 'busy', on }  { type: 'standby' }
+//        { type: 'enrol', on }  { type: 'forget' }  { type: 'filter' }
 //        `intro` on a 'say' is spoken first when another session's duck spoke last.
 //   out: ready | listening | hearing | heard { text, level } | quiet { level } | spoken { id } | idle
 //        taken { name } | error { message } | standby | woken { text }
 //
 // On standby it only waits to be called by its name: nothing else it hears is
 // told to anyone.
+//
+// With --voice-filter and a voice learned, the words of other voices never leave
+// this process: stranger { level, inARow } says one was ignored, lifted says the
+// owner asked to be let through, and heard and woken carry `match`, how sure it
+// is of who spoke: sure | maybe | low. Learning a voice says
+// enrol { step, total, style, retry? } | enrolled | enrol-off | enrol-missing,
+// and nothing of what was said. voiceprint { state } and forgotten report on it.
 //
 // No audio is stored or leaves this machine.
 import { spawn } from 'node:child_process'
@@ -20,6 +28,20 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { createFlock } from './flock.mjs'
+import {
+  createEnrolment,
+  forgetPrint,
+  isCancel,
+  isRescue,
+  isSafeOrder,
+  judge,
+  MODEL,
+  readPrint,
+  scoreOf,
+  trimSilence,
+  unit,
+  writePrint,
+} from './speaker.mjs'
 import { afterWake, barOf, decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
 import { folderOf, installedFor, packed, voicesIn } from './voices.mjs'
 
@@ -46,6 +68,8 @@ const UNUSED_MS = 60_000
 // A call comes first in a phrase: no need to transcribe all a television says.
 const CALL_SAMPLES = MIC_RATE * 6
 const STUCK_MS = 120_000
+// Rejected this many times in a row, the owner may ask to be let through.
+const MANY_STRANGERS = 3
 
 const arg = (name, fallback) => {
   const value = Number(process.argv[process.argv.indexOf(`--${name}`) + 1])
@@ -293,6 +317,132 @@ const transcribe = async samples => {
   return (await recognizer.decodeAsync(stream)).text.trim()
 }
 
+// ---- Whose voice ----
+
+const isFiltering = process.argv.includes('--voice-filter')
+let extractor
+// Learning a voice: while it lasts, nothing heard is anyone's to know.
+let enrolment = null
+let strangers = 0
+// The owner asked to be let through: every voice passes, none of them surely.
+let isLifted = false
+
+const loadExtractor = () => {
+  const model = join(models, MODEL.file)
+
+  if (extractor === undefined && existsSync(model)) {
+    try {
+      extractor = new sherpa.SpeakerEmbeddingExtractor({ model, numThreads: 4, provider: 'cpu' })
+    } catch (error) {
+      fail(error)
+    }
+  }
+
+  return extractor
+}
+
+/** What the voice of some sound is like, and how long it sounded. */
+const voiceOf = samples => {
+  const sound = trimSilence(samples)
+  const stream = extractor.createStream()
+  stream.acceptWaveform({ sampleRate: MIC_RATE, samples: sound })
+  stream.inputFinished()
+
+  return {
+    seconds: sound.length / MIC_RATE,
+    embedding: extractor.isReady(stream) ? unit(extractor.compute(stream, false)) : undefined,
+  }
+}
+
+/** Undefined when nothing is filtered: off, nobody learned, or no model. */
+const verdictOf = samples => {
+  const print = isFiltering ? readPrint(HOME) : undefined
+
+  if (print === undefined || !loadExtractor()) return undefined
+  const { seconds, embedding } = voiceOf(samples)
+
+  return embedding ? judge(scoreOf(print, embedding), seconds) : 'no'
+}
+
+/** How sure it is of who said words it lets through; null when it does not. */
+const matchOf = (verdict, text) => {
+  if (verdict === 'sure' || verdict === 'maybe') return verdict
+
+  return isLifted || (verdict === 'safe' && isSafeOrder(text)) ? 'low' : null
+}
+
+/**
+ * What a whole phrase's voice lets through: `{}` with no filter, else its
+ * `match`, or null for a stranger. Their words are read here, and told to
+ * nobody, only to know a no, or the owner asking to be let through.
+ */
+const admit = async samples => {
+  const verdict = verdictOf(samples)
+
+  if (verdict === undefined) return {}
+  let text
+  const isAsked = strangers + 1 >= MANY_STRANGERS
+
+  if (matchOf(verdict, '') === null && (verdict === 'safe' || isAsked)) {
+    if (samples.length <= CALL_SAMPLES) text = await transcribe(samples)
+
+    if (text !== undefined && isAsked && isRescue(text)) {
+      isLifted = true
+      strangers = 0
+      tell({ type: 'lifted' })
+
+      return { match: 'low', isRescue: true }
+    }
+  }
+
+  const match = matchOf(verdict, text ?? '')
+
+  if (match === null) {
+    strangers += 1
+
+    return null
+  }
+
+  if (match !== 'low') strangers = 0
+
+  return { match, text }
+}
+
+const reject = level => tell({ type: 'stranger', level, inARow: strangers })
+
+const tellPrint = () => {
+  if (!isFiltering) return
+  const state = readPrint(HOME) && loadExtractor() ? 'learned' : 'none'
+  tell({ type: 'voiceprint', state })
+}
+
+/** Says where the microphone is, once it is there. */
+const tellOpen = () => {
+  tell({ type: isStandby ? 'standby' : 'listening' })
+  tellPrint()
+  if (enrolment && !isStandby) tell({ type: 'enrol', ...enrolment.asks() })
+}
+
+const enrol = on => {
+  if (!on) {
+    if (enrolment) tell({ type: 'enrol-off' })
+    enrolment = null
+  } else if (!loadExtractor()) {
+    tell({ type: 'enrol-missing' })
+  } else {
+    enrolment = createEnrolment()
+    // Not open yet: it is asked once it is.
+    if (mic?.source && !isStandby) tell({ type: 'enrol', ...enrolment.asks() })
+  }
+}
+
+const forget = () => {
+  forgetPrint(HOME)
+  isLifted = false
+  tell({ type: 'forgotten' })
+  tellPrint()
+}
+
 const join32 = (chunks, size) => {
   const all = new Float32Array(size)
   let at = 0
@@ -325,10 +475,12 @@ const deafen = () => {
   mic = null
   flock.dropEars()
   old?.kill()
+  enrolment = null
 }
 
 const standBy = () => {
   isStandby = true
+  enrolment = null
   if (mic?.source) tell({ type: 'standby' })
   else void listen().catch(fail)
 }
@@ -336,7 +488,7 @@ const standBy = () => {
 const attend = () => {
   isStandby = false
   lastHeardAt = Date.now()
-  if (mic?.source) tell({ type: 'listening' })
+  if (mic?.source) tellOpen()
   else void listen().catch(fail)
 }
 
@@ -392,6 +544,7 @@ const listen = async () => {
   let isShown = false
   let levels = []
   let overlapped = null
+  let isDuckTalking = false
   let peak = -100
   let peeks = 0
   let still = WAVE_BARS
@@ -404,24 +557,55 @@ const listen = async () => {
   lastHeardAt = Date.now()
 
   /** On standby: wakes when called, and forgets the rest. */
-  const called = async (samples, over, loud) => {
+  const called = async (samples, over, loud, level) => {
     if (loud < TALK_WINDOWS) return
     const start = await transcribe(samples.slice(0, CALL_SAMPLES))
-    if (afterWake(start, callName) === undefined) return
+    const isCall = afterWake(start, callName) !== undefined
+    if (!isCall && !(isFiltering && isRescue(start))) return
     if (over !== null && isEcho(start, over)) return
+    const who = await admit(samples)
+    if (mic !== mine || !isStandby) return
+    if (who === null) return reject(level)
+    if (!isCall && !who.isRescue) return
     const text = samples.length > CALL_SAMPLES ? await transcribe(samples) : start
     if (mic !== mine || !isStandby) return
     isStandby = false
     lastHeardAt = Date.now()
     hush()
     flock.hushOthers()
-    tell({ type: 'woken', text: afterWake(text, callName) ?? '' })
+    tell({ type: 'woken', text: afterWake(text, callName) ?? '', match: who.match })
   }
 
-  const heard = async (samples, over, loud, level) => {
-    if (isStandby) return called(samples, over, loud)
+  /** One sample of the voice being learned. The duck's own prompt is not one. */
+  const learn = async (samples, wasDuck, loud) => {
+    if (wasDuck) return
+    const text = await transcribe(samples)
+    if (mic !== mine || !enrolment) return
+    lastHeardAt = Date.now()
+    if (isCancel(text)) return enrol(false)
+    const result = enrolment.add({ ...voiceOf(samples), isLoud: loud >= TALK_WINDOWS })
+
+    if (!result.embeddings) return tell({ type: 'enrol', ...result })
+    writePrint(HOME, result.embeddings)
+    enrolment = null
+    isLifted = false
+    strangers = 0
+    tell({ type: 'enrolled' })
+    tellPrint()
+  }
+
+  const heard = async (samples, over, loud, level, wasDuck) => {
+    if (enrolment) return learn(samples, wasDuck, loud)
+    if (isStandby) return called(samples, over, loud, level)
     const isLoud = loud >= (over === null ? TALK_WINDOWS : INTERRUPT_WINDOWS)
-    const text = isLoud ? await transcribe(samples) : ''
+    const who = isLoud ? await admit(samples) : {}
+
+    if (mic !== mine) return
+
+    // Over the duck it is mostly the duck itself, which is no stranger to count.
+    if (who === null && over === null) return reject(level)
+    if (who?.isRescue) return
+    const text = isLoud && who ? (who.text ?? (await transcribe(samples))) : ''
     const isPerson =
       over === null ? isWords(text) : isInterruption(text) && !isEcho(text, over)
 
@@ -435,7 +619,7 @@ const listen = async () => {
     lastHeardAt = Date.now()
     hush()
     flock.hushOthers()
-    tell({ type: 'heard', text, level })
+    tell({ type: 'heard', text, level, match: who.match })
   }
 
   // Someone talking over the duck: it yields once their words are not its own.
@@ -445,7 +629,9 @@ const listen = async () => {
 
     try {
       const text = await transcribe(samples)
-      doubts = isInterruption(text) && !isEcho(text, over) ? doubts + 1 : 0
+      const isOrder = isInterruption(text) && !isEcho(text, over)
+      const verdict = isOrder ? verdictOf(samples) : undefined
+      doubts = isOrder && (verdict === undefined || matchOf(verdict, text) !== null) ? doubts + 1 : 0
 
       if (mic === mine && doubts >= 2) {
         hush()
@@ -464,6 +650,9 @@ const listen = async () => {
     isWriting = true
 
     try {
+      const verdict = verdictOf(samples)
+      // Nobody's words are shown before the voice is known to be theirs.
+      if (verdict !== undefined && matchOf(verdict, '') === null) return
       const text = await transcribe(samples)
       if (mic === mine && phrase === mineIs && isWords(text)) tell({ type: 'partial', text })
     } finally {
@@ -505,6 +694,7 @@ const listen = async () => {
       isTalking = true
       const isOver = saying.id !== null || Date.now() - lastSpokeAt < 400
       overlapped = isOver ? lastSaid : flock.heard()
+      isDuckTalking = saying.id !== null || flock.heard() !== null
     }
 
     const loud = levels.filter(level => level >= minLevel).length
@@ -514,13 +704,13 @@ const listen = async () => {
       tell({ type: 'hearing' })
     }
 
-    if (isShown && vad.isDetected() && !isWriting && Date.now() >= writeAt) {
+    if (isShown && !enrolment && vad.isDetected() && !isWriting && Date.now() >= writeAt) {
       void write(join32(talk, size)).catch(fail)
     }
 
     const inAir = saying.id !== null ? saying.text : flock.heard()
 
-    if (!isStandby && isTalking && inAir !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
+    if (!isStandby && !enrolment && isTalking && inAir !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
       overlapped = inAir
       void interrupt(join32(talk, size), inAir).catch(fail)
     }
@@ -540,7 +730,8 @@ const listen = async () => {
       isShown = false
       overlapped = null
       doubts = 0
-      work = work.then(() => heard(samples, over, loud, level)).catch(fail)
+      const wasDuck = isDuckTalking
+      work = work.then(() => heard(samples, over, loud, level, wasDuck)).catch(fail)
     }
   }
 
@@ -556,7 +747,7 @@ const listen = async () => {
       step(window)
     }
   })
-  tell({ type: isStandby ? 'standby' : 'listening' })
+  tellOpen()
 }
 
 // ---- Life ----
@@ -612,6 +803,9 @@ lines.on('line', line => {
     else if (message.type === 'listen' && message.on) attend()
     else if (message.type === 'standby') standBy()
     else if (message.type === 'listen') deafen()
+    else if (message.type === 'enrol') enrol(message.on)
+    else if (message.type === 'forget') forget()
+    else if (message.type === 'filter') isLifted = false
   } catch (error) {
     fail(error)
   }
