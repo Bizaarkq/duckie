@@ -743,3 +743,30 @@ test('a live chat that waits gets its own button, until it no longer waits', asy
   expect(await ui.find({ key: 'waiting-s2' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('a dismissed call stays away until that chat waits anew', async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  const waits = AGENTS.replace('"working"', '"blocked"')
+  const check = async () => {
+    await clock.advance(10_000)
+    await clock.settle()
+  }
+  seen.agents = waits
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  await clock.settle()
+  await ui.press({ key: 'dismiss-s2' })
+  await clock.settle()
+  expect(await ui.find({ key: 'waiting-s2' })).toBeUndefined()
+  expect(seen.tabs).toEqual([])
+
+  await check()
+  expect(await ui.find({ key: 'waiting-s2' })).toBeUndefined()
+
+  seen.agents = AGENTS
+  await check()
+  seen.agents = waits
+  await check()
+  expect(await ui.find({ key: 'waiting-s2' })).toBeDefined()
+  await ui.unmount()
+})

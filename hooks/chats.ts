@@ -56,8 +56,20 @@ export const parseChats = (json: string, mine: string): Chat[] => {
  * The chats to call the person to. One that stopped long ago still says it is
  * blocked, so only those with a live process count.
  */
-export const waitingOf = (chats: readonly Chat[]): Chat[] =>
-  chats.filter(chat => chat.isRunning && chat.state === 'waiting').slice(0, 3)
+export const waitingOf = (
+  chats: readonly Chat[],
+  dismissed: readonly string[] = [],
+): Chat[] =>
+  chats
+    .filter(chat => chat.isRunning && chat.state === 'waiting' && !dismissed.includes(chat.id))
+    .slice(0, 3)
+
+/** A dismissal lasts until its chat stops waiting, so the next wait shows. */
+export const stillDismissed = (
+  dismissed: readonly string[],
+  chats: readonly Chat[],
+): string[] =>
+  dismissed.filter(id => !chats.some(chat => chat.id === id && chat.state !== 'waiting'))
 
 /** The chat's own title for this session, once it has one. */
 export const nameOf = (json: string, id: string): string => {

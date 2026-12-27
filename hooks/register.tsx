@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { Chat, Duck } from '../types'
 import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
-import { findChats, nameOf, parseChats, spokenChat, waitingOf } from './chats'
+import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
   branchPrompt,
   DICTATED,
@@ -27,8 +27,8 @@ const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
 const NOT_INSTALLED =
-  'Para conversar por voz, usa /duckie setup (descarga unos 600 MB).'
-const DEFAULT_VOICE = 'es_AR-daniela-high'
+  'Para conversar por voz, usa /duckie setup (descarga unos 850 MB).'
+const DEFAULT_VOICE = 'kokoro-dora'
 const VOICE_NAME = /^(?:[a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$/
 const SAMPLES = 'https://rhasspy.github.io/piper-samples/'
 
@@ -67,6 +67,9 @@ const UNSPOKEN_MS = 6000
 const CALL = 'call'
 const CALL_CHECK_MS = 1000
 const WAITING_CHECK_MS = 10_000
+// Shared by every duck, so a call dismissed in one is gone from all.
+const DISMISSED = 'dismissed'
+const DISMISSED_KEPT = 50
 // Long enough to open a chat that was not running.
 const CALL_LASTS_MS = 45_000
 const CHAT_STATE = { waiting: 'te espera', working: 'trabajando', idle: '' } as const
@@ -376,6 +379,19 @@ const showChats = async ($: EngineInterface): Promise<Chat[]> => {
   return chats
 }
 
+const dismissals = async ($: EngineInterface): Promise<string[]> => {
+  const stored = await $.store.get(DISMISSED).catch(() => undefined)
+
+  return Array.isArray(stored) ? stored.filter(id => typeof id === 'string') : []
+}
+
+const dismiss = async ($: EngineInterface, chat: Chat) => {
+  const { waiting } = await read($, duck)
+  await set($, { waiting: waiting.filter(one => one.id !== chat.id) })
+  const others = (await dismissals($)).filter(id => id !== chat.id)
+  await $.store.set(DISMISSED, [...others, chat.id].slice(-DISMISSED_KEPT))
+}
+
 const seeWaiting = async ($: EngineInterface) => {
   const { isOpen, waiting } = await read($, duck)
 
@@ -384,7 +400,15 @@ const seeWaiting = async ($: EngineInterface) => {
   }
 
   const json = await agents($)
-  const now = waitingOf(parseChats(json, sessionId))
+  const chats = parseChats(json, sessionId)
+  const dismissed = await dismissals($)
+  const kept = stillDismissed(dismissed, chats)
+
+  if (kept.length < dismissed.length) {
+    await $.store.set(DISMISSED, kept)
+  }
+
+  const now = waitingOf(chats, kept)
 
   // An unreadable list says nothing, and an equal one needs no redraw.
   if (json !== '' && JSON.stringify(now) !== JSON.stringify(waiting)) {
@@ -1350,12 +1374,20 @@ export const register: Register = (on, options) => {
         {now.waiting.length > 0 && (
           <Box flexDirection="column">
             {now.waiting.map((chat, i) => (
-              <Button
-                key={`waiting-${chat.id}`}
-                hotkey={i === 0 ? 'n' : undefined}
-                label={`"${short(chat.name, 30)}" te necesita`}
-                onPress={() => goTo($, chat)}
-              />
+              <Box key={`row-${chat.id}`} gap={1}>
+                <Button
+                  key={`waiting-${chat.id}`}
+                  hotkey={i === 0 ? 'n' : undefined}
+                  label={`"${short(chat.name, 26)}" te necesita`}
+                  onPress={() => goTo($, chat)}
+                />
+                <Button
+                  key={`dismiss-${chat.id}`}
+                  hotkey={i === 0 ? 'x' : undefined}
+                  label="✕"
+                  onPress={() => dismiss($, chat)}
+                />
+              </Box>
             ))}
           </Box>
         )}

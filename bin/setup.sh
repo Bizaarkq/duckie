@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Installs what Duckie needs to listen and talk, and one voice:
-#   setup.sh [voice]      default es_AR-daniela-high
-# The first run downloads about 600 MB; another voice, 25 to 350 MB.
+#   setup.sh [voice]      default kokoro-dora
+# The first run downloads about 850 MB; another voice, 25 to 350 MB.
 # Everything goes under ~/.local/share/duckie: remove that folder to uninstall.
 set -euo pipefail
 
-voice="${1:-es_AR-daniela-high}"
+voice="${1:-kokoro-dora}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${DUCKIE_HOME:-$HOME/.local/share/duckie}"
 release=https://github.com/k2-fsa/sherpa-onnx/releases/download

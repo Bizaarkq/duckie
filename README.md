@@ -21,7 +21,7 @@ In Claude Code:
 /plugin install duckie --marketplace Bizaarkq/duckie
 ```
 
-Then set up listening and talking, once (about 600 MB to `~/.local/share/duckie`):
+Then set up listening and talking, once (about 850 MB to `~/.local/share/duckie`):
 
 ```
 /duckie setup
@@ -91,7 +91,7 @@ Piper answers soonest. Supertonic and Kokoro say English technical words more cl
 
 Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "Soy Duckie, de my-project", when another one spoke last. Talking over any of them hushes it.
 
-When another chat waits for you, the pane shows a button such as `"Billing report" te necesita` within ten seconds, and pressing it goes there.
+When another chat waits for you, the pane shows a button such as `"Billing report" te necesita` within ten seconds, and pressing it goes there. The ✕ beside it hides the call in every session until that chat stops waiting and waits again.
 
 To move between them, press "Otros chats" in the pane, or say "vamos con Duckie facturas". The order must say Duckie, pato or chat, and any words of the chat's title or folder. The duck there greets you and takes over the microphone if it was open, and the chat opens in a new terminal tab (Ptyxis, GNOME Terminal, or your default terminal). Only background chats, those in `claude agents`, can be opened that way: one in a terminal of its own greets you there, and you switch to it yourself.
 
@@ -136,6 +136,6 @@ node --test bin/flock.test.mjs
 
 ## Credits
 
-[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license (the default, `es_AR-daniela-high`, is CC BY-SA 4.0) · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). They are downloaded at setup, not included here.
+[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). They are downloaded at setup, not included here.
 
 Duckie itself is [MIT](LICENSE).
