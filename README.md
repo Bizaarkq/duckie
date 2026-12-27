@@ -1,0 +1,107 @@
+# Duckie 🦆
+
+A talking rubber duck for Claude Code. It tells you what matters in a long report, answers your doubts on the side without cluttering the task, and lets you build by talking, hands free.
+
+```text
+    __      Duckie
+  <(o )___  Te escucho
+   ( ._> /  ● micrófono abierto
+    `---'   Hablas con: Duckie, aparte
+
+Tarea › ¿Qué es un JWT? › ¿Y quién lo firma?
+```
+
+> **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane and the spoken orders are in Spanish; the duck answers in the language you use.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin install duckie --marketplace Bizaarkq/duckie
+```
+
+Then set up listening and talking, once (about 600 MB to `~/.local/share/duckie`):
+
+```
+/duckie setup
+```
+
+Without the setup the duck still sums up and answers in writing, and reads aloud with the system's robotic voice where `spd-say` is present.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/duckie` | Opens the microphone for a side talk the task does not see |
+| `/duckie <question>` | The same, and asks in writing |
+| `/duckie together` | What you say goes to the task: build by talking |
+| `/duckie task` | Ends the talk and returns to the normal chat |
+| `/duckie summary` | Sums up the last reply again |
+| `/duckie voice` | Shows your voice and how to change it |
+| `/duckie mute` | Turns the voice off or on |
+| `/duckie stop` | Stops talking and listening, and keeps the side talk |
+
+There is nothing to press: it answers when you pause. Talk over it to interrupt it.
+
+## Things to say
+
+| Say | What happens |
+| --- | --- |
+| "trabajemos juntos" | Your words go to the task from now on |
+| "tengo una duda" | Opens a side talk |
+| "llevalo a la tarea", "hagámoslo" | Sends the side talk to the task and works on it |
+| "volvamos a la tarea" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
+| "pará la tarea", "cancelá eso" | Cancels what the task is doing |
+| "cerrá el micrófono" | Stops talking and listening |
+
+Single words often transcribe wrong: prefer the phrases.
+
+## Choose a voice
+
+There are more than 180 voices in over 40 languages. [Listen to them](https://rhasspy.github.io/piper-samples/), then tell the duck:
+
+```
+/duckie voice es                    list the Spanish ones
+/duckie voice es_MX-claude-high     download it and use it
+```
+
+## Settings
+
+In `/config`, search for "duckie": name, key points (1 to 7; try 7), reading aloud, voice speed, the pause before it answers, and the quietest voice it takes for yours.
+
+If noises interrupt the duck, or it misses you, compare the level the pane shows for each sound with "Quietest voice (dB)" and set it between your voice and the noise.
+
+## What it costs
+
+Listening, transcribing and speaking happen on your machine and use no tokens. These do, on top of the task's own work:
+
+- Each automatic summary, after a reply of 400 characters or more while the pane is open: one request.
+- Each thing you say or ask in a side talk: one request.
+
+Each one reads the conversation so far, from the prompt cache when it is warm, so a long conversation costs more per question. Working together costs what typing the same messages would, plus those summaries. Close the pane to stop them.
+
+## Privacy and safety
+
+- The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech.
+- Audio is never stored and never leaves your machine. The transcribed text goes to Claude, and that includes other people talking nearby.
+- While working together, the task acts on what it hears under your session's permission mode. Avoid bypass mode for anything delicate.
+- Side talks have no tools: the duck answers from the conversation and reads no files.
+
+## Uninstall
+
+Remove the plugin with `/plugin`, and the folder `~/.local/share/duckie`.
+
+## Develop
+
+```
+claude --plugin-dir .
+claude plugin validate .
+claude plugin test .
+```
+
+## Credits
+
+[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license (the default, `es_AR-daniela-high`, is CC BY-SA 4.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). They are downloaded at setup, not included here.
+
+Duckie itself is [MIT](LICENSE).

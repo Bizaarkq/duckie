@@ -1,0 +1,55 @@
+/** Lowercase words without accents or punctuation. */
+export const words = text =>
+  text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .match(/[\p{L}\p{N}]+/gu) ?? []
+
+// What a transcriber makes of hums, breath and knocks.
+const NOISES = new Set(['mm', 'mmm', 'mhm', 'hm', 'hmm', 'uh', 'um', 'ah', 'eh', 'oh', 'yeah'])
+const ORDERS = new Set(['basta', 'para', 'callate', 'silencio', 'espera', 'stop', 'chau'])
+
+export const isWords = text => {
+  const real = words(text).filter(word => !NOISES.has(word))
+
+  return real.join('').length >= 2
+}
+
+/** One stray word does not cut the duck off, unless it is an order to stop. */
+export const isInterruption = text => {
+  const real = words(text).filter(word => !NOISES.has(word))
+
+  return real.length >= 2 || real.some(word => ORDERS.has(word))
+}
+
+/** Loudness of samples from -1 to 1, in dBFS: 0 is the loudest there is. */
+export const decibels = samples => {
+  let sum = 0
+  for (const sample of samples) sum += sample * sample
+
+  return sum === 0 ? -100 : Math.max(-100, 10 * Math.log10(sum / samples.length))
+}
+
+const pairs = list => list.slice(1).map((word, i) => `${list[i]} ${word}`)
+
+/** Whether `heard` is the duck's own voice coming back from the speakers. */
+export const isEcho = (heard, said) => {
+  const mine = words(said)
+  const theirs = words(heard)
+
+  if (theirs.length < 2) {
+    return theirs.every(word => mine.includes(word))
+  }
+
+  const known = new Set(pairs(mine))
+  const same = pairs(theirs).filter(pair => known.has(pair)).length
+
+  return same / (theirs.length - 1) >= 0.5
+}
+
+export const sentences = text =>
+  text
+    .split(/(?<=[.!?…])\s+|\n+/)
+    .map(sentence => sentence.trim())
+    .filter(Boolean)

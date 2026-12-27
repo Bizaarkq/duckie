@@ -1,0 +1,1056 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register } from 'claude-code'
+
+import type { Duck } from '../types'
+import {
+  branchPrompt,
+  DICTATED,
+  handover,
+  MAX_POINTS,
+  parsePoints,
+  pointLimit,
+  speakable,
+  splitSpeech,
+  spokenOrder,
+  summaryPrompt,
+} from './text'
+
+const PANE = 'duckie'
+// A shorter reply is its own summary: not worth a model call.
+const LONG_REPLY = 400
+const SPEECH_LIMIT_MS = 300_000
+const NOT_INSTALLED =
+  'Para conversar por voz, usa /duckie setup (descarga unos 600 MB).'
+const DEFAULT_VOICE = 'es_AR-daniela-high'
+const VOICE_NAME = /^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_-]+$/
+const SAMPLES = 'https://rhasspy.github.io/piper-samples/'
+
+const START: Duck = {
+  points: [],
+  report: '',
+  branch: [],
+  isListening: false,
+  aim: 'branch',
+  isPairing: false,
+  isWorking: false,
+  sent: '',
+  ears: 'off',
+  sound: null,
+  isThinking: false,
+  isSpeaking: false,
+  isMuted: false,
+  isOpen: false,
+  hasNews: false,
+  problem: '',
+}
+
+const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
+  shape: 'duck-4',
+})
+
+// The first names of the commands. Unknown words are questions, so without this
+// an old habit would open the microphone.
+const FORMER: Readonly<Record<string, string>> = {
+  tarea: 'task',
+  juntos: 'together',
+  resumen: 'summary',
+  silencio: 'mute',
+  parar: 'stop',
+}
+
+const ART = ['    __', '  <(o )___', '   ( ._> /', "    `---'"]
+
+const short = (text: string, room: number): string =>
+  text.length > room ? `${text.slice(0, room - 1)}…` : text
+
+type Settings = {
+  name: string
+  limit: number
+  hasVoice: boolean
+  language: string
+  rate: number
+  pause: number
+  minLevel: number
+}
+
+const settingsFrom = (options: PluginOptions): Settings => ({
+  name: String(options.name ?? '').trim() || 'Duckie',
+  limit: pointLimit(options.points),
+  hasVoice: options.voice !== false,
+  language: String(options.language ?? '').trim() || 'es',
+  rate: Math.round(Number(options.rate) || 0),
+  pause: Number(options.pause) || 1,
+  minLevel: Number(options.minLevel) || -45,
+})
+
+// Set by `register`, which runs again whenever a setting changes.
+let settings = settingsFrom({})
+
+// Only the newest request may answer, and only the newest utterance counts.
+let request = 0
+let utterance = 0
+let asking = new AbortController()
+// What the person is still waiting on: more words said meanwhile join it.
+let pending = ''
+// The task's running turn, which a spoken "pará" cancels.
+let turn: string | undefined
+
+type Helper = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
+
+// The local process that listens and speaks, started when first needed.
+let helper: Helper | undefined
+let isHelperMissing = false
+let voiceName = DEFAULT_VOICE
+let isInstalling = false
+let isRobotSpeaking = false
+let lastSaid = ''
+
+const set = ($: EngineInterface, change: Partial<Duck>) =>
+  update($, duck, now => ({ ...now, ...change }))
+
+const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
+  if (helper !== undefined || isHelperMissing) {
+    return helper
+  }
+
+  try {
+    const { token } = await $.process.open({
+      argv: [
+        'node',
+        `${$.plugin.root}/bin/voice.mjs`,
+        '--speed',
+        String(1 + settings.rate / 200),
+        '--pause',
+        String(settings.pause),
+        '--min-level',
+        String(settings.minLevel),
+        '--voice',
+        voiceName,
+      ],
+    })
+    helper = token
+    void hear($, token)
+  } catch {
+    isHelperMissing = true
+  }
+
+  return helper
+}
+
+const tell = async ($: EngineInterface, message: object): Promise<boolean> => {
+  // The helper leaves when unused, so the first try may find it gone.
+  for (let i = 0; i < 2; i += 1) {
+    const token = await connect($)
+
+    if (token === undefined) {
+      return false
+    }
+
+    try {
+      await $.process.send({ token, text: `${JSON.stringify(message)}\n` })
+
+      return true
+    } catch {
+      if (helper === token) {
+        helper = undefined
+      }
+    }
+  }
+
+  return false
+}
+
+/** Follows one helper until it exits. */
+const hear = async ($: EngineInterface, token: Helper) => {
+  let rest = ''
+
+  try {
+    for (;;) {
+      const piece = await $.process.read({ token })
+
+      if ('exit' in piece) {
+        break
+      }
+
+      if (piece.stream !== 'stdout' || !('text' in piece)) {
+        continue
+      }
+
+      const lines = (rest + piece.text).split('\n')
+      rest = lines.pop() ?? ''
+
+      for (const line of lines.filter(one => one !== '')) {
+        await obey($, JSON.parse(line))
+      }
+    }
+  } catch {
+    // A closed or lost helper reads as an exit.
+  }
+
+  if (helper === token) {
+    helper = undefined
+    await set($, { ears: 'off', isSpeaking: false })
+  }
+}
+
+type News = {
+  type: string
+  text?: string
+  id?: number
+  message?: string
+  level?: number
+}
+
+const obey = async ($: EngineInterface, news: News) => {
+  if (news.level !== undefined) {
+    await set($, {
+      sound: { level: news.level, isVoice: news.type === 'heard' },
+    })
+  }
+
+  if (news.type === 'listening' || news.type === 'quiet') {
+    await set($, { ears: 'on' })
+  } else if (news.type === 'hearing') {
+    await set($, { ears: 'hearing' })
+  } else if (news.type === 'heard' && news.text) {
+    const { text } = news
+    await set($, { ears: 'on' })
+    await follow($, text)
+  } else if (news.type === 'spoken' && news.id === utterance) {
+    await set($, { isSpeaking: false })
+  } else if (news.type === 'idle') {
+    await deafen($)
+  } else if (news.type === 'error') {
+    await trouble($, news.message ?? '')
+  }
+}
+
+/** Decides what words heard are for: the duck, the branch or the task. */
+const follow = async ($: EngineInterface, text: string) => {
+  const { aim, branch, isPairing } = await read($, duck)
+  const order = spokenOrder(text)
+
+  if (order === 'pair') {
+    await pair($)
+  } else if (order === 'branch') {
+    await set($, { aim: 'branch' })
+    await say($, 'Contame.')
+  } else if (order === 'back' && isPairing) {
+    await pair($)
+  } else if (order === 'back') {
+    await back($)
+  } else if (order === 'cancel' || (order === 'stop' && aim === 'task' && turn !== undefined)) {
+    await cancel($)
+  } else if (order === 'stop') {
+    await stop($)
+  } else if (order === 'do' && aim === 'branch' && branch.length > 0) {
+    await pair($)
+    // Not awaited here or below: the next words must be heard meanwhile.
+    void send($, handover(branch, text), text)
+  } else if (aim === 'task') {
+    void send($, text, text)
+  } else {
+    void ask($, text)
+  }
+}
+
+/** From here on, what the person says goes to the task. */
+const pair = async ($: EngineInterface) => {
+  forget()
+  await hush($)
+  await set($, {
+    aim: 'task',
+    isPairing: true,
+    branch: [],
+    isThinking: false,
+    hasNews: false,
+    problem: '',
+  })
+}
+
+const send = async ($: EngineInterface, text: string, shown: string) => {
+  forget()
+  await hush($)
+  const isFirst = (await read($, duck)).sent === ''
+  await set($, { sent: shown, problem: '' })
+
+  // Said while the task runs, it joins that turn instead of waiting for its end.
+  const isIn = await $.prompt
+    .submit({
+      text: isFirst ? `${text}\n\n${DICTATED}` : text,
+      asUser: true, ...(turn === undefined ? {} : { wait: false }),
+    })
+    .catch(() => undefined)
+
+  if (isIn === undefined || isIn.drop !== undefined) {
+    await set($, { problem: 'No pude enviarlo a la tarea.' })
+  }
+}
+
+const cancel = async ($: EngineInterface) => {
+  const turnId = turn
+
+  if (turnId !== undefined) {
+    await $.turn.abort({ turnId }).catch(() => undefined)
+    await say($, 'Listo, paré.')
+  } else {
+    await say($, 'No hay nada en marcha.')
+  }
+}
+
+const catalog = async ($: EngineInterface, ...args: string[]) => {
+  const { exitCode, stdout } = await $.process.run([
+    'node',
+    `${$.plugin.root}/bin/catalog.mjs`,
+    ...args,
+  ])
+
+  return exitCode === 0 ? stdout.split('\n').filter(Boolean) : undefined
+}
+
+/** Installs what is missing for a voice, then talks with it. */
+const install = async ($: EngineInterface, name: string) => {
+  isInstalling = true
+  let trail = ''
+  let code: number | null = null
+
+  try {
+    const run = $.process.spawn({
+      argv: ['bash', `${$.plugin.root}/bin/setup.sh`, name],
+    })
+
+    for await (const { text } of run) {
+      trail = (trail + text).slice(-300)
+    }
+
+    code = (await run.result).code
+  } catch {
+    trail = 'bash'
+  } finally {
+    isInstalling = false
+  }
+
+  if (code !== 0) {
+    $.ui.toast(`No pude instalar la voz: ${trail.trim()}`)
+
+    return
+  }
+
+  voiceName = name
+  await $.store.set('voice', name)
+  await restart($)
+  $.ui.toast(`Voz lista: ${name}`)
+  await say($, `Hola, soy ${settings.name}. Esta es mi voz.`)
+}
+
+/** Swaps the helper for one with the current voice, microphone as it was. */
+const restart = async ($: EngineInterface) => {
+  const { isListening } = await read($, duck)
+  const old = helper
+  helper = undefined
+  isHelperMissing = false
+
+  if (old !== undefined) {
+    await $.process.close({ token: old }).catch(() => undefined)
+  }
+
+  await set($, { ears: 'off', isSpeaking: false, problem: '' })
+
+  if (isListening) {
+    await listen($)
+  }
+}
+
+const aboutVoices = async ($: EngineInterface, language: string) => {
+  if (language !== '') {
+    const names = await catalog($, 'list', language)
+
+    return names === undefined
+      ? 'No pude leer el catálogo de voces.'
+      : names.length === 0
+        ? `No hay voces para "${language}". Escúchalas en ${SAMPLES}`
+        : `${names.join('\n')}\n\nElige una con /duckie voice <name>`
+  }
+
+  const mine = (await catalog($, 'installed')) ?? []
+
+  return (
+    `Voz actual: ${voiceName}\nInstaladas: ${mine.join(', ') || 'ninguna'}\n` +
+    `Escucha el catálogo: ${SAMPLES}\n` +
+    'Lista por idioma: /duckie voice es\nCambia de voz: /duckie voice <name>'
+  )
+}
+
+const busy = async ($: EngineInterface, on: boolean) => {
+  await set($, { isWorking: on })
+
+  if (helper !== undefined && (await read($, duck)).isListening) {
+    await tell($, { type: 'busy', on })
+  }
+}
+
+const trouble = async ($: EngineInterface, message: string) => {
+  if (message === 'not-installed') {
+    isHelperMissing = true
+    const { isListening, isSpeaking } = await read($, duck)
+
+    if (isListening) {
+      await set($, { ears: 'off', problem: NOT_INSTALLED })
+    }
+
+    if (isSpeaking) {
+      await robotSay($, lastSaid)
+    }
+  } else if (message === 'no-microphone') {
+    await set($, { ears: 'off', problem: 'No pude abrir el micrófono.' })
+  } else {
+    $.ui.log(`voice helper: ${message}`, { to: 'debug' })
+  }
+}
+
+const hush = async ($: EngineInterface) => {
+  utterance += 1
+
+  if (isRobotSpeaking) {
+    isRobotSpeaking = false
+    await $.process.run(['spd-say', '-C']).catch(() => undefined)
+  }
+
+  if (helper !== undefined && (await read($, duck)).isSpeaking) {
+    await tell($, { type: 'hush' })
+  }
+
+  await set($, { isSpeaking: false })
+}
+
+/** The system's own voice, for a machine without the natural one. */
+const robotSay = async ($: EngineInterface, text: string) => {
+  const mine = utterance
+  isRobotSpeaking = true
+  const spoken = await $.process
+    .run(
+      ['spd-say', '-w', '-l', settings.language, '-r', String(settings.rate), '--', text],
+      { timeoutMs: SPEECH_LIMIT_MS },
+    )
+    .catch(() => undefined)
+
+  if (mine === utterance) {
+    isRobotSpeaking = false
+    await set($, {
+      isSpeaking: false,
+      ...(spoken?.exitCode === 0 ? {} : { problem: 'No pude hablar.' }),
+    })
+  }
+}
+
+/** Speaks a reply piece by piece, under one utterance. */
+const speak = async (
+  $: EngineInterface,
+  mine: number,
+  text: string,
+  isLast: boolean,
+) => {
+  if (mine !== utterance || !settings.hasVoice || (await read($, duck)).isMuted) {
+    return
+  }
+
+  lastSaid = `${lastSaid} ${speakable(text)}`.trim()
+
+  if (lastSaid === '') {
+    return
+  }
+
+  await set($, { isSpeaking: true })
+  const isTold = await tell($, {
+    type: 'say',
+    id: mine,
+    text: speakable(text),
+    isLast,
+  })
+
+  // The robot voice cannot be fed in pieces: it waits for the whole reply.
+  if (!isTold && isLast && mine === utterance) {
+    await robotSay($, lastSaid)
+  }
+}
+
+const say = async ($: EngineInterface, text: string) => {
+  await hush($)
+  lastSaid = ''
+  await speak($, utterance, text, true)
+}
+
+const listen = async ($: EngineInterface) => {
+  await set($, { isListening: true, problem: '' })
+
+  if ((await read($, duck)).ears !== 'off') {
+    return
+  }
+
+  await set($, { ears: 'loading' })
+
+  if (!(await tell($, { type: 'listen', on: true }))) {
+    await set($, { ears: 'off', problem: NOT_INSTALLED })
+  }
+}
+
+const deafen = async ($: EngineInterface) => {
+  if (helper !== undefined) {
+    await tell($, { type: 'listen', on: false })
+  }
+
+  await set($, {
+    isListening: false,
+    ears: 'off',
+    aim: 'branch',
+    isPairing: false,
+    sent: '',
+  })
+}
+
+/** Drops whatever answer is on its way. */
+const forget = () => {
+  request += 1
+  pending = ''
+  asking.abort()
+}
+
+const stop = async ($: EngineInterface) => {
+  forget()
+  await hush($)
+  await deafen($)
+  await set($, { isThinking: false })
+}
+
+const failed = ($: EngineInterface) =>
+  set($, {
+    isThinking: false,
+    problem: 'No pude responder. Intenta de nuevo.',
+  })
+
+/** In a side talk, even one that has not begun. */
+const isAside = (now: Duck): boolean =>
+  now.branch.length > 0 || (now.isPairing && now.aim === 'branch')
+
+const summarize = async ($: EngineInterface) => {
+  const { report } = await read($, duck)
+  forget()
+  const mine = request
+  await set($, { isThinking: true, problem: '' })
+  const reply = await $.model
+    .fork({ prompt: summaryPrompt(report, settings.limit) })
+    .catch(() => undefined)
+
+  if (mine !== request) {
+    return
+  }
+
+  if (!reply?.isAnswered) {
+    await failed($)
+
+    return
+  }
+
+  const points = parsePoints(reply.text, settings.limit)
+  const now = await update($, duck, old => ({
+    ...old,
+    points,
+    isThinking: false,
+    hasNews: isAside(old),
+  }))
+
+  // A person in the middle of a branch is not talked over.
+  if (!isAside(now)) {
+    const cheer = settings.limit === MAX_POINTS ? '¡Siuuu! ' : ''
+    await say($, cheer + points.map((p, i) => `${i + 1}. ${p}`).join(' '))
+  }
+}
+
+const ask = async ($: EngineInterface, said: string) => {
+  const question = `${pending} ${said}`.trim()
+  forget()
+  pending = question
+  asking = new AbortController()
+  const { signal } = asking
+  const mine = request
+  await hush($)
+  lastSaid = ''
+  const voice = utterance
+  const { branch, points, report } = await set($, {
+    isThinking: true,
+    problem: '',
+  })
+  const prompt = branchPrompt(question, branch, points, report)
+  let answer = ''
+  let unsaid = ''
+
+  // Each sentence is spoken as soon as it is whole.
+  const take = async (text: string) => {
+    answer += text
+    const { ready, rest } = splitSpeech(unsaid + text)
+    unsaid = rest
+
+    if (ready !== '') {
+      await speak($, voice, ready, false)
+    }
+  }
+
+  try {
+    for await (const { text } of $.model.stream({ from: {}, prompt }, { signal })) {
+      if (mine !== request) {
+        return
+      }
+
+      await take(text)
+    }
+  } catch {
+    // Before the task's first turn there is no conversation to continue.
+    if (mine === request && answer === '') {
+      const reply = await $.model
+        .complete({ model: 'sonnet', prompt }, { signal })
+        .catch(() => undefined)
+
+      if (mine === request && reply?.isAnswered) {
+        await take(reply.text)
+      }
+    }
+  }
+
+  if (mine !== request) {
+    return
+  }
+
+  pending = ''
+
+  if (answer.trim() === '') {
+    await failed($)
+
+    return
+  }
+
+  await update($, duck, now => ({
+    ...now,
+    branch: [...now.branch, { question, answer: answer.trim() }],
+    isThinking: false,
+  }))
+  await speak($, voice, unsaid, true)
+}
+
+// The engine puts a dropped prompt back in the box a moment later. Left there it
+// joins the next question, and dictation only starts over an empty box.
+const clearBox = async ($: EngineInterface, sent: string) => {
+  for (let i = 0; i < 20; i += 1) {
+    const { text } = await $.prompt.read()
+
+    if (text.trim() === sent.trim()) {
+      await $.prompt.fill({ text: '' })
+
+      return
+    }
+
+    await $.clock.sleep(50)
+  }
+}
+
+const back = async ($: EngineInterface) => {
+  await stop($)
+  await set($, {
+    branch: [],
+    sent: '',
+    hasNews: false,
+    problem: '',
+  })
+}
+
+const up = async ($: EngineInterface) => {
+  forget()
+  await hush($)
+  await update($, duck, now => ({
+    ...now,
+    branch: now.branch.slice(0, -1),
+    isThinking: false,
+    problem: '',
+  }))
+}
+
+const mute = async ($: EngineInterface) => {
+  await hush($)
+  await update($, duck, now => ({ ...now, isMuted: !now.isMuted }))
+}
+
+// Leaves a draft: the person decides whether the task hears of it.
+const share = async ($: EngineInterface) => {
+  const last = (await read($, duck)).branch.at(-1)
+
+  if (last) {
+    await back($)
+    await $.prompt.fill({
+      text: `Sobre "${last.question}", concluí: ${last.answer}\n`,
+      mode: 'append',
+    })
+  }
+}
+
+const open = async ($: EngineInterface) => {
+  await $.ui.open({ id: PANE, title: settings.name, columns: 52, rows: 18 })
+  await set($, { isOpen: true })
+}
+
+export const register: Register = (on, options) => {
+  settings = settingsFrom(options)
+  const { name, limit, hasVoice } = settings
+  const isSiuuu = limit === MAX_POINTS
+
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'duckie',
+      description: `Talk with ${name}: ask on the side, or work on the task by voice`,
+      argumentHint: '[question | together | task | summary | voice | setup | mute | stop]',
+      immediate: true,
+    })
+    const stored = await $.store.get('voice')
+    voiceName =
+      typeof stored === 'string' && VOICE_NAME.test(stored) ? stored : DEFAULT_VOICE
+    // A reload loses the request and the microphone, which only the person opens.
+    await set($, {
+      isThinking: false,
+      isSpeaking: false,
+      isListening: false,
+      aim: 'branch',
+      isPairing: false,
+      isWorking: false,
+      ears: 'off',
+    })
+
+    if (e.isInteractive) {
+      void open($)
+    }
+
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    await stop($)
+
+    if (e.reason === 'clear') {
+      await update($, duck, now => ({
+        ...START,
+        isMuted: now.isMuted,
+        isOpen: now.isOpen,
+      }))
+    }
+
+    return next(e)
+  })
+
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const closed = await next(e)
+    await back($)
+    await set($, { isOpen: false })
+
+    return closed
+  })
+
+  on('command.run', { command: 'duckie' }, async ($, e) => {
+    const typed = e.args.trim()
+    const args = FORMER[typed] ?? typed
+    const told = (text: string) => ({ text, isTextDisplayOnly: true as const })
+
+    if (args === 'task') {
+      await back($)
+
+      return told('De vuelta en la tarea.')
+    }
+
+    if (args === 'stop') {
+      await stop($)
+
+      return told(`${name} dejó de hablar y de escuchar.`)
+    }
+
+    if (args === 'mute') {
+      await mute($)
+      const { isMuted } = await read($, duck)
+
+      return told(isMuted ? `${name} en silencio.` : `${name} con voz.`)
+    }
+
+    const wanted = /^voice(?:\s+(\S+))?$/.exec(args)
+
+    if (args === 'setup' || (wanted?.[1] && VOICE_NAME.test(wanted[1]))) {
+      if (isInstalling) {
+        return told('Ya hay una instalación en marcha.')
+      }
+
+      const name = wanted?.[1] ?? voiceName
+      $.clock.after(0, () => void install($, name))
+
+      return told(`Preparando la voz ${name}. Te aviso cuando esté lista.`)
+    }
+
+    if (wanted) {
+      return told(await aboutVoices($, wanted[1] ?? ''))
+    }
+
+    await open($)
+
+    if (args === 'summary') {
+      if ((await read($, duck)).report === '') {
+        return told('Todavía no hay una tarea para resumir.')
+      }
+
+      $.clock.after(0, () => void summarize($))
+
+      return told(`${name} está resumiendo.`)
+    }
+
+    void listen($)
+
+    if (args === 'together') {
+      await pair($)
+
+      return told(
+        `Lo que digas va a la tarea. Di "tengo una duda" para preguntar aparte y "cerrá el micrófono" para terminar.`,
+      )
+    }
+
+    if (args !== '') {
+      $.clock.after(0, () => void ask($, args))
+    }
+
+    return told(
+      `Habla con ${name}: responde cuando haces una pausa. /duckie stop lo detiene y /duckie task vuelve a la tarea. Di "trabajemos juntos" para hablarle a la tarea.`,
+    )
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const kind = e.origin.kind
+
+    const now = await read($, duck)
+    // An attached background session may not attest the person's Enter.
+    const isPerson =
+      kind === 'composer' || kind === 'bridge' || kind === 'unclassified'
+    const isForDuck =
+      isPerson && !e.command && !e.isMeta && now.isListening && now.aim === 'branch'
+
+    if (!isForDuck) {
+      return next(e)
+    }
+
+    if (e.attachments?.length) {
+      return {
+        drop: `${name} no ve imágenes. Usa /duckie task para enviarla a la tarea.`,
+      }
+    }
+
+    // Runs past this hook, so the prompt does not wait on the model.
+    $.clock.after(0, () => void ask($, e.text))
+    $.clock.after(0, () => void clearBox($, e.text))
+
+    return { drop: `${name} lo responde aparte; la tarea no lo ve.` }
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      turn = e.turnId
+      await busy($, true)
+    }
+
+    return next(e)
+  })
+
+  // A question on screen would leave someone who is only listening waiting.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    if (e.agentId === undefined && (await read($, duck)).isPairing) {
+      const asked = e.questions
+        .map(one => `${one.question} ${one.options.map(o => o.label).join(', o ')}.`)
+        .join(' ')
+      $.clock.after(0, () => void say($, `Necesito que elijas en pantalla. ${asked}`))
+    }
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+
+    if (e.agentId === undefined) {
+      turn = undefined
+      await busy($, false)
+    }
+
+    if (e.agentId === undefined && e.reason === 'answer' && e.answer !== '') {
+      const { isOpen, aim, isPairing } = await set($, { report: e.answer })
+
+      if (isOpen && e.answer.length >= LONG_REPLY) {
+        $.clock.after(0, () => void summarize($))
+      } else if (isPairing && aim === 'task') {
+        $.clock.after(0, () => void say($, e.answer))
+      } else if (isPairing) {
+        await set($, { hasNews: true })
+      }
+    }
+
+    return done
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const now = await read($, duck)
+    const last = now.branch.at(-1)
+    const trail = ['Tarea', ...now.branch.map(one => short(one.question, 18))]
+    const mood =
+      now.ears === 'hearing'
+        ? 'Te oigo…'
+        : now.isSpeaking
+          ? 'Hablando'
+          : now.isThinking
+            ? 'Pensando…'
+            : now.isPairing && now.isWorking
+              ? 'Trabajando…'
+            : now.ears === 'loading'
+              ? 'Preparando el micrófono…'
+              : now.isListening
+                ? 'Te escucho'
+                : 'cuac'
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Box gap={2}>
+          <Box mono flexDirection="column">
+            {ART.map(line => (
+              <Text color="warning">{line}</Text>
+            ))}
+          </Box>
+          <Box flexDirection="column">
+            <Text bold>{name}</Text>
+            <Text dimColor={!now.isListening}>{mood}</Text>
+            {(now.ears === 'on' || now.ears === 'hearing') && (
+              <Text color="error">● micrófono abierto</Text>
+            )}
+            {now.isListening &&
+              (now.aim === 'task' ? (
+                <Text color="warning">Hablas con: la tarea</Text>
+              ) : (
+                <Text dimColor>Hablas con: {name}, aparte</Text>
+              ))}
+            {now.ears !== 'off' && now.sound && (
+              <Text dimColor>
+                {now.sound.isVoice ? 'voz' : 'ignorado'} {now.sound.level} dB
+                {' '}(mín. {settings.minLevel})
+              </Text>
+            )}
+            {isSiuuu && <Text color="success">¡SIUUU!</Text>}
+          </Box>
+        </Box>
+
+        {now.branch.length > 0 && (
+          <Text dimColor>{trail.slice(-4).join(' › ')}</Text>
+        )}
+        {now.problem !== '' && <Text color="error">{now.problem}</Text>}
+        {now.hasNews && (
+          <Text color="success">La tarea tiene un resumen nuevo.</Text>
+        )}
+
+        {now.aim === 'task' && now.sent !== '' && (
+          <Text dimColor>Enviado: {short(now.sent, 120)}</Text>
+        )}
+
+        {last ? (
+          <Box flexDirection="column">
+            <Text bold>{last.question}</Text>
+            <Text>{last.answer}</Text>
+          </Box>
+        ) : now.points.length === 0 ? (
+          <Text dimColor>
+            Cuando termine una tarea larga te cuento lo importante.
+          </Text>
+        ) : (
+          <Box flexDirection="column">
+            {now.points.map((point, i) => (
+              <Button
+                key={`point-${i + 1}`}
+                hotkey={String(i + 1)}
+                plain
+                label={point}
+                onPress={() => ask($, `Explícame este punto: ${point}`)}
+              />
+            ))}
+          </Box>
+        )}
+
+        <Box gap={1} flexWrap="wrap">
+          {!now.isListening && (
+            <Button
+              key="listen"
+              hotkey="h"
+              label="Hablar"
+              onPress={() => listen($)}
+            />
+          )}
+          {now.aim === 'branch' ? (
+            <Button
+              key="pair"
+              hotkey="j"
+              label="Trabajar juntos"
+              onPress={async () => {
+                await listen($)
+                await pair($)
+              }}
+            />
+          ) : (
+            <Button
+              key="branch"
+              hotkey="d"
+              label="Duda aparte"
+              onPress={() => set($, { aim: 'branch' })}
+            />
+          )}
+          {now.isPairing && now.isWorking && (
+            <Button
+              key="cancel"
+              hotkey="c"
+              label="Cancelar tarea"
+              onPress={() => cancel($)}
+            />
+          )}
+          {(now.isListening || now.isSpeaking) && (
+            <Button
+              key="stop"
+              hotkey="p"
+              label="Parar"
+              onPress={() => stop($)}
+            />
+          )}
+          {last && (
+            <Button key="up" hotkey="a" label="Atrás" onPress={() => up($)} />
+          )}
+          {last && (
+            <Button
+              key="share"
+              hotkey="l"
+              label="Llevar a la tarea"
+              onPress={() => share($)}
+            />
+          )}
+          {(last || now.isListening) && (
+            <Button
+              key="back"
+              hotkey="t"
+              label="Volver a la tarea"
+              onPress={() => back($)}
+            />
+          )}
+          {hasVoice && (
+            <Button
+              key="mute"
+              hotkey="s"
+              label={now.isMuted ? 'Activar voz' : 'Silenciar'}
+              onPress={() => mute($)}
+            />
+          )}
+        </Box>
+      </Box>
+    )
+  })
+}

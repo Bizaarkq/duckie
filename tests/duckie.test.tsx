@@ -1,0 +1,451 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
+import {
+  parsePoints,
+  pointLimit,
+  speakable,
+  splitSpeech,
+  spokenOrder,
+} from '../hooks/text'
+
+type TestEngine = Parameters<TestBody>[0]
+
+const PANE = {
+  plugin: 'duckie',
+  component: 'Pane',
+  requestId: 'duckie',
+  surface: 'terminal',
+  props: {
+    title: 'Duckie',
+    isFocused: false,
+    bodyColumns: 52,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+const LONG = 'The login now validates the token. '.repeat(20)
+
+/**
+ * Stands for the engine, recording what reaches the model, voice and task.
+ * The voice helper is there only when asked for; `hear` speaks for it.
+ */
+const engine = (on: On, reply: string, hasHelper = false) => {
+  const seen = {
+    forks: [] as string[],
+    spoken: [] as string[],
+    task: [] as string[],
+    drafts: [] as string[],
+    box: '',
+    aborted: [] as string[],
+    told: [] as { type: string; text?: string; on?: boolean }[],
+  }
+  const clock = mock.clock(on)
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'duckie' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', () => ({ text: '' }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.abort', (_, e) => {
+    seen.aborted.push(e.turnId)
+
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    seen.task.push(e.text)
+
+    return { text: e.text }
+  })
+  on('prompt.read', () => ({ value: { text: seen.box, cursor: 0 } }))
+  on('prompt.fill', (_, e) => {
+    seen.drafts.push(e.text)
+    seen.box = e.text
+
+    return { isFilled: true }
+  })
+  const answer = (prompt: string) => {
+    seen.forks.push(prompt)
+
+    return {
+      value: {
+        isAnswered: true as const,
+        text: reply,
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+        },
+      },
+    }
+  }
+  on('model.fork', (_, e) => answer(e.prompt))
+  on('model.complete', (_, e) => answer(e.prompt))
+  on('process.run', (_, e) => {
+    seen.spoken.push(e.argv.at(-1) ?? '')
+
+    return {
+      value: {
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+
+  const news: string[] = []
+  let wake = () => {}
+  const hear = async (message: object) => {
+    news.push(`${JSON.stringify(message)}\n`)
+    wake()
+    await clock.settle()
+  }
+  on('process.open', () => {
+    if (!hasHelper) {
+      throw new Error('no node')
+    }
+
+    return { value: {} }
+  })
+  on('process.send', (_, e) => {
+    seen.told.push(JSON.parse(e.text))
+
+    return { value: undefined }
+  })
+  on('process.read', async () => {
+    while (news.length === 0) {
+      await new Promise<void>(resolve => {
+        wake = resolve
+      })
+    }
+
+    return { value: { stream: 'stdout' as const, text: news.shift() ?? '' } }
+  })
+
+  return { seen, clock, hear }
+}
+
+const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
+const COMMAND = {
+  command: 'duckie',
+  origin: { kind: 'composer' },
+  presentation: { isFullscreen: true, columns: 160 },
+} as const
+const finished = (answer: string) =>
+  ({
+    answer,
+    durationMs: 1,
+    isAborted: false,
+    turnId: 't',
+    reason: 'answer',
+  }) as const
+
+test('the point limit stays between 1 and 7', () => {
+  expect(pointLimit(7)).toBe(7)
+  expect(pointLimit(99)).toBe(7)
+  expect(pointLimit(0)).toBe(1)
+  expect(pointLimit('x')).toBe(5)
+})
+
+test('points lose their bullets and markup is not spoken', () => {
+  expect(parsePoints('- one\n\n2. two\n* three', 2)).toEqual(['one', 'two'])
+  expect(speakable('**Hi** `x` [doc](http://a)')).toBe('Hi x doc')
+})
+
+test('a long reply is summed up in the pane and aloud', async ($, on) => {
+  const { seen, clock } = engine(on, '- Token validado\n- Falta un test')
+  await $.session.start(START)
+  await $.turn.complete(finished(LONG))
+  await clock.advance(1)
+  await clock.settle()
+
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ key: 'point-1' }))?.text).toMatch(/Token validado/)
+  expect(await ui.find({ type: 'Text', text: /SIUUU/ })).toBeUndefined()
+  expect(seen.spoken).toEqual(['1. Token validado 2. Falta un test'])
+  await ui.unmount()
+})
+
+test('a short reply costs no model call', async ($, on) => {
+  const { seen, clock } = engine(on, '- x')
+  await $.session.start(START)
+  await $.turn.complete(finished('Listo.'))
+  await clock.advance(1)
+  expect(seen.forks).toEqual([])
+})
+
+test(
+  'seven points cheer, under the chosen name',
+  { options: { points: 7, name: 'Rubbuckie' } },
+  async ($, on) => {
+    const { seen, clock } = engine(on, '- Listo')
+    await $.session.start(START)
+    await $.turn.complete(finished(LONG))
+    await clock.advance(1)
+    await clock.settle()
+
+    const ui = await $.ui.mount(PANE)
+    expect(await ui.find({ type: 'Text', text: /SIUUU/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Rubbuckie/ })).toBeDefined()
+    expect(seen.spoken[0]).toMatch(/^¡Siuuu!/)
+    expect(seen.forks[0]).toMatch(/at most 7 key points/)
+    await ui.unmount()
+  },
+)
+
+test('a branch never reaches the task, and going back does', async ($, on) => {
+  const { seen, clock } = engine(on, 'Un token firmado.')
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+
+  for (const text of ['¿Qué es un JWT?', '¿Y firmado?']) {
+    const sent = await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    expect(sent.drop).toBeDefined()
+    // As the engine does with a dropped prompt.
+    seen.box = text
+    await clock.advance(1)
+    await clock.settle()
+  }
+
+  expect(seen.task).toEqual([])
+  expect(seen.box).toBe('')
+  // The second question carries the first one's exchange.
+  expect(seen.forks[1]).toMatch(/Person: ¿Qué es un JWT\?/)
+
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeDefined()
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeUndefined()
+  await ui.unmount()
+
+  await $.prompt.submit({ text: 'Seguí', wait: false, origin: { kind: 'composer' } })
+  expect(seen.task).toEqual(['Seguí'])
+})
+
+test('sharing leaves a draft and sends nothing', async ($, on) => {
+  const { seen, clock } = engine(on, 'Un token firmado.')
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '¿Qué es un JWT?' })
+  await clock.advance(1)
+  await clock.settle()
+
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'share' })
+  await ui.unmount()
+  expect(seen.drafts[0]).toMatch(/Un token firmado/)
+  expect(seen.task).toEqual([])
+})
+
+test('a conversation flows by voice, with nothing typed', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'Un sello. Lo firma el servidor.', true)
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+  await clock.settle()
+  expect(seen.told).toEqual([{ type: 'listen', on: true }])
+
+  await hear({ type: 'listening' })
+  await hear({ type: 'heard', text: '¿Qué es una firma?' })
+  await clock.settle()
+  const said = seen.told.filter(one => one.type === 'say')
+  expect(said.map(one => one.text)).toEqual(['Un sello.', 'Lo firma el servidor.'])
+
+  await hear({ type: 'heard', text: '¿Y quién la revisa?' })
+  await clock.settle()
+  expect(seen.forks[1]).toMatch(/Person: ¿Qué es una firma\?/)
+  expect(seen.task).toEqual([])
+
+  await hear({ type: 'heard', text: 'Volvamos a la tarea.' })
+  await clock.settle()
+  expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
+  expect(seen.forks.length).toBe(2)
+
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('stop closes the microphone and keeps the branch', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'Un sello.', true)
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+  await clock.settle()
+  await hear({ type: 'listening' })
+  await hear({ type: 'heard', text: '¿Qué es una firma?' })
+  await clock.settle()
+  await $.command.run({ ...COMMAND, args: 'stop' })
+  expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
+
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /micrófono abierto/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Tarea › / })).toBeDefined()
+  await ui.unmount()
+})
+
+test('spoken orders are short phrases, not questions', () => {
+  expect(spokenOrder('Volvamos a la tarea.')).toBe('back')
+  expect(spokenOrder('¡Pará!')).toBe('stop')
+  expect(spokenOrder('Chau, Duckie.')).toBe('stop')
+  expect(spokenOrder('¿Para qué sirve?')).toBeUndefined()
+  expect(spokenOrder('Dale, sigamos')).toBe('pair')
+  expect(spokenOrder('Temo una duda.')).toBe('branch')
+  expect(spokenOrder('Dale, haramoslo.')).toBe('do')
+  expect(spokenOrder('Cancelá eso')).toBe('cancel')
+  expect(spokenOrder('Cerrá el micrófono')).toBe('stop')
+  expect(spokenOrder('Cancelá la tarea programada del viernes')).toBeUndefined()
+  expect(spokenOrder('Tengo una duda con el login')).toBeUndefined()
+  expect(spokenOrder('Hacelo más corto')).toBeUndefined()
+})
+
+test('speech splits at whole sentences and spots its own echo', () => {
+  expect(splitSpeech('Hola. Qué')).toEqual({ ready: 'Hola.', rest: ' Qué' })
+  expect(splitSpeech('v2.1')).toEqual({ ready: '', rest: 'v2.1' })
+  expect(sentences('Usa la v2.1 hoy. ¿Sí?')).toEqual(['Usa la v2.1 hoy.', '¿Sí?'])
+  expect(isEcho('el servidor firma', 'Y el servidor firma el token')).toBe(true)
+  expect(isEcho('esperá, qué es la clave', 'La clave firma el token')).toBe(false)
+})
+
+test('hums and stray words do not interrupt, orders and phrases do', () => {
+  expect(isWords('Mm.')).toBe(false)
+  expect(isWords('Sí.')).toBe(true)
+  expect(isInterruption('Yeah.')).toBe(false)
+  expect(isInterruption('Bueno.')).toBe(false)
+  expect(isInterruption('¡Pará!')).toBe(true)
+  expect(isInterruption('No entendí eso')).toBe(true)
+  expect(Math.round(decibels([0.1, -0.1]))).toBe(-20)
+})
+
+test('the pane shows an ignored sound next to the minimum', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+  await clock.settle()
+  await hear({ type: 'listening' })
+  await hear({ type: 'quiet', level: -58 })
+
+  const ui = await $.ui.mount(PANE)
+  const row = await ui.find({ type: 'Text', text: /ignorado/ })
+  expect(row?.text).toMatch(/-58 dB.*-45/)
+  expect(seen.forks).toEqual([])
+  await ui.unmount()
+})
+
+const talking = async ($: TestEngine, on: On, reply: string) => {
+  const kit = engine(on, reply, true)
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+  await kit.clock.settle()
+  await kit.hear({ type: 'listening' })
+  const say = async (text: string) => {
+    await kit.hear({ type: 'heard', text })
+    await kit.clock.advance(1)
+    await kit.clock.settle()
+  }
+
+  return { ...kit, say }
+}
+
+test('working together sends words to the task and speaks its reply', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos.')
+  await say('Agregá un test al login')
+  expect(seen.task[0]).toMatch(/^Agregá un test al login\n\n\[Nota: .*dicto/)
+  await say('Y otro al logout')
+  expect(seen.task[1]).toBe('Y otro al logout')
+  expect(seen.forks).toEqual([])
+
+  await $.turn.complete(finished('Agregué el test y pasa.'))
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.told.findLast(one => one.type === 'say')?.text).toBe('Agregué el test y pasa.')
+})
+
+test('a doubt while working stays aside, then goes back to the task', async ($, on) => {
+  const { seen, say } = await talking($, on, 'Es un doble.')
+  await say('Trabajemos juntos')
+  await say('Tengo una duda')
+  await say('¿Qué es un mock?')
+  expect(seen.task).toEqual([])
+  await say('Volvamos a la tarea')
+  await say('Usá un mock ahí')
+  expect(seen.task[0]).toMatch(/^Usá un mock ahí/)
+})
+
+test('an agreed idea goes to the task with its side talk', async ($, on) => {
+  const { seen, say } = await talking($, on, 'Conviene un mock.')
+  await say('¿Cómo lo pruebo sin red?')
+  await say('Dale, hagámoslo')
+  expect(seen.task.length).toBe(1)
+  expect(seen.task[0]).toMatch(/hagámoslo[^]*sin red\?[^]*Conviene un mock/)
+})
+
+test('pará cancels the running task and keeps listening', async ($, on) => {
+  const { seen, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  await $.turn.start({ turnId: 'run-1', text: 'x' } as never)
+  await say('Pará la tarea')
+  expect(seen.aborted).toEqual(['run-1'])
+  expect(seen.told.some(one => one.type === 'listen' && one.on === false)).toBe(false)
+})
+
+test('commands are in English, and their first names still work', async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  await $.session.start(START)
+
+  for (const args of ['together', 'juntos']) {
+    await $.command.run({ ...COMMAND, args })
+    await clock.settle()
+    const ui = await $.ui.mount(PANE)
+    expect(await ui.find({ type: 'Text', text: /Hablas con: la tarea/ })).toBeDefined()
+    await ui.unmount()
+    await $.command.run({ ...COMMAND, args: args === 'together' ? 'task' : 'tarea' })
+    expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
+  }
+
+  const muted = await $.command.run({ ...COMMAND, args: 'mute' })
+  expect(muted.text).toMatch(/en silencio/)
+  const empty = await $.command.run({ ...COMMAND, args: 'summary' })
+  expect(empty.text).toMatch(/no hay una tarea/)
+  expect(seen.forks).toEqual([])
+})
+
+test('a new voice is installed, kept and used', async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  const ran: string[][] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.close', () => ({ value: undefined }))
+  on('process.spawn', async function* (_, e) {
+    ran.push([...e.argv])
+    yield { stream: 'stdout' as const, text: 'Ready' }
+
+    return { value: { code: 0, signal: null } }
+  })
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'voice en_US-amy-medium' })
+  await clock.advance(1)
+  await clock.settle()
+  expect(ran[0]?.at(-1)).toBe('en_US-amy-medium')
+  expect(seen.told.at(-1)?.type).toBe('say')
+  const about = await $.command.run({ ...COMMAND, args: 'voice' })
+  expect(about.text).toMatch(/Voz actual: en_US-amy-medium/)
+})
+
+test('a voice name that is not one never reaches the installer', async ($, on) => {
+  const { clock } = engine(on, 'x', true)
+  let runs = 0
+  on('process.spawn', async function* () {
+    runs += 1
+
+    return { value: { code: 0, signal: null } }
+  })
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'voice ../../etc' })
+  await clock.advance(1)
+  expect(runs).toBe(0)
+})
