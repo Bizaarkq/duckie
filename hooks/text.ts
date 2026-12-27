@@ -112,6 +112,31 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
 // conversación" may well mean the one with the duck, and must cancel nothing.
 const TASK_PLACE = /\b(a|en|con) la conversacion(?: actual| principal)?\b/g
 
+const IT = '(?:l[oa]s?|sel[oa])'
+const THERE = '(?:a|en|con) (?:la )?(?:tarea|sesion|chat principal|claude)'
+const HANDED = [
+  new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada)${IT} (?:\\w+ ){0,3}${THERE}\\b`),
+  new RegExp(`\\b(?:podes|puedes|podrias|quiero|vamos a) (?:llevar|pasar|mandar|enviar)(?:${IT}|(?: \\w+){1,5}) ${THERE}\\b`),
+  /\b(?:take|bring|move|hand|send) (?:it|this|that|all this|all of this|what we (?:discussed|talked about)) (?:over )?to (?:the |our )?(?:(?:current|main) )?(?:conversation|task|chat)\b/,
+]
+const NOT_YET =
+  /\b(?:no (?:podes|puedes|podrias|quiero|vamos a)|(?:dont|do not|cannot|cant|not|when|how)\b(?: \w+){0,3} (?:take|bring|move|hand|send))\b/
+const LONGEST = 40
+
+/**
+ * Whether a longer sentence of a side talk asks to take it to the task: "great,
+ * then take it to the conversation and let's work on it there".
+ */
+export const isHandover = (text: string): boolean => {
+  const said = plain(text).replace(TASK_PLACE, '$1 la tarea')
+
+  return (
+    said.split(' ').length <= LONGEST &&
+    HANDED.some(one => one.test(said)) &&
+    !NOT_YET.test(said)
+  )
+}
+
 export const spokenOrder = (text: string): Order | undefined => {
   const said = plain(text).replace(TASK_PLACE, '$1 la tarea')
 

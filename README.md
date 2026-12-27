@@ -103,6 +103,16 @@ The bars follow your voice while the microphone is open, in any talk: they move 
 
 Take your time: pauses do not cut what you say. The pane shows your words as they come, under "Not sent yet", and they go to Claude as one message after 4 seconds of silence ("Pause before it sends" in `/config`), or at once when you say "send it". "Forget it" throws them away. If you close the microphone first, they wait in the prompt, not sent.
 
+Your words are written while you speak, so you see at once what the duck understood. The last ones may still change until you pause. If one is wrong, say so before it is sent:
+
+| Say | In Spanish | What it does |
+| --- | --- | --- |
+| "Correct *login* to *logout*", "I didn't say *login*, I said *logout*" | "Corregí *login* por *logout*", "No dije *login*, dije *logout*" | Replaces what sounds the most like it |
+| "*Duki* is spelled D, U, C, K, I, E" | "*Duki* se escribe D, U, C, K, I, E" | The same, letter by letter. Letters are often misheard |
+| "Delete the last sentence" | "Borrá lo último" | Takes out the last sentence |
+
+What fixes a word can be misheard too. Two options never are: "Fix it by hand" (`df`) moves your words to the prompt for you to edit, and "Remove the last sentence" (`dl`) takes it out.
+
 Then the pane tells you where they are:
 
 | It says | It means |
@@ -118,7 +128,7 @@ Then the pane tells you where they are:
 | --- | --- | --- |
 | "let's work together" | "trabajemos juntos" | Your words go to the task from now on |
 | "I have a question" | "tengo una duda" | Opens a side talk |
-| "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
+| "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. It may be part of a longer sentence. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
 | "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "send it", "forget it" | "mandalo", "olvidalo" | While working together: sends what you have said, or throws it away |
 | "sum it up", "give me more details", "give me the points", "tell me everything" | "resumilo", "dame más detalle", "dame los puntos", "contame todo" | Tells the last reply again, at that level. In a side talk these are questions like any other |

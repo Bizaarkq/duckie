@@ -5,6 +5,8 @@ export type OptionKey =
   | 'listen'
   | 'send'
   | 'discard'
+  | 'edit'
+  | 'shorten'
   | 'pair'
   | 'branch'
   | 'cancel'
@@ -22,6 +24,8 @@ export const optionsOf = (now: Duck, hasVoice: boolean): Option[] => {
   const all: (Option | false)[] = [
     (now.isListening || now.isSpeaking) && { key: 'stop', letter: 's', label: 'Stop' },
     now.draft !== '' && { key: 'send', letter: 'e', label: 'Send now' },
+    now.draft !== '' && { key: 'edit', letter: 'f', label: 'Fix it by hand' },
+    now.draft !== '' && { key: 'shorten', letter: 'l', label: 'Remove the last sentence' },
     now.draft !== '' && { key: 'discard', letter: 'r', label: 'Discard what I said' },
     !now.isListening && {
       key: 'listen',

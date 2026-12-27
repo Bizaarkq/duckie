@@ -125,7 +125,8 @@ const words = (text: string): string[] =>
     .split(' ')
     .filter(word => word !== '' && !NOT_NAMES.has(word))
 
-const slips = (a: string, b: string): number => {
+/** How many letters set two words apart. */
+export const slips = (a: string, b: string): number => {
   let row = [...Array(b.length + 1).keys()]
 
   for (let i = 1; i <= a.length; i += 1) {

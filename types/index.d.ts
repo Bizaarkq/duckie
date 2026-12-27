@@ -67,6 +67,6 @@ export type Duck = {
 
 declare module 'claude-code' {
   interface PluginState {
-    duckie: { duck: Shaped<Duck>; tick: number; wave: number[] }
+    duckie: { duck: Shaped<Duck>; tick: number; wave: number[]; live: string }
   }
 }

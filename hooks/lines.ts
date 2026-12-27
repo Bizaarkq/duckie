@@ -25,6 +25,8 @@ export type Lines = {
   sent: string
   sentWhileBusy: string
   discarded: string
+  fixed: string
+  dropped: string
 }
 
 export const ENGLISH: Lines = {
@@ -53,6 +55,8 @@ export const ENGLISH: Lines = {
   sent: 'Sent.',
   sentWhileBusy: 'Sent. Claude is busy and will read it between steps.',
   discarded: 'Okay, forgotten.',
+  fixed: 'Fixed.',
+  dropped: 'I took out the last part.',
 }
 
 const SPANISH: Lines = {
@@ -81,6 +85,8 @@ const SPANISH: Lines = {
   sent: 'Enviado.',
   sentWhileBusy: 'Enviado. Claude está ocupado y lo lee entre un paso y otro.',
   discarded: 'Listo, olvidado.',
+  fixed: 'Corregido.',
+  dropped: 'Saqué lo último.',
 }
 
 const OWN: Readonly<Record<string, Lines>> = { en: ENGLISH, es: SPANISH }

@@ -28,6 +28,10 @@ const WINDOW = 512
 // but over in a moment. Cutting the duck off takes more than answering it does.
 // How often the waves of the pane move: four times a second.
 const WAVE_WINDOWS = Math.ceil((0.25 * MIC_RATE) / WINDOW)
+// How long to wait before writing the words again, at the least, and how many
+// times what the last one took, so a slow computer still keeps up.
+const LIVE_MS = 500
+const LIVE_REST = 3
 const WAVE_BARS = 4
 const TALK_WINDOWS = Math.ceil((0.2 * MIC_RATE) / WINDOW)
 const INTERRUPT_WINDOWS = Math.ceil((0.5 * MIC_RATE) / WINDOW)
@@ -370,6 +374,9 @@ const listen = async () => {
   let peeks = 0
   let still = WAVE_BARS
   let isChecking = false
+  let phrase = 0
+  let isWriting = false
+  let writeAt = 0
   let doubts = 0
   let work = Promise.resolve()
   lastHeardAt = Date.now()
@@ -408,6 +415,22 @@ const listen = async () => {
       }
     } finally {
       isChecking = false
+    }
+  }
+
+  // The words so far, while they talk. Only to be seen: the ones that count are
+  // those of the whole phrase, and one that has ended shows no more of these.
+  const write = async samples => {
+    const mineIs = phrase
+    const startedAt = Date.now()
+    isWriting = true
+
+    try {
+      const text = await transcribe(samples)
+      if (mic === mine && phrase === mineIs && isWords(text)) tell({ type: 'partial', text })
+    } finally {
+      isWriting = false
+      writeAt = Date.now() + Math.max(LIVE_MS, (Date.now() - startedAt) * LIVE_REST)
     }
   }
 
@@ -453,6 +476,10 @@ const listen = async () => {
       tell({ type: 'hearing' })
     }
 
+    if (isShown && vad.isDetected() && !isWriting && Date.now() >= writeAt) {
+      void write(join32(talk, size)).catch(fail)
+    }
+
     const inAir = saying.id !== null ? saying.text : flock.heard()
 
     if (isTalking && inAir !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
@@ -464,6 +491,7 @@ const listen = async () => {
       vad.pop()
       const samples = join32(talk, size)
       const over = overlapped
+      phrase += 1
       // The voice itself, without the pauses around it.
       const sorted = levels.sort((a, b) => b - a)
       const level = Math.round(sorted[Math.floor(sorted.length * 0.2)] ?? -100)

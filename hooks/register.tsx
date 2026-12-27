@@ -11,12 +11,14 @@ import type { Manners } from './manners'
 import { codeIn, optionsOf } from './options'
 import type { OptionKey } from './options'
 import { doingOf, elapsed, seenFromAfar, statusLine, statusOf } from './status'
+import { dropLast, fixIn, mend } from './correct'
 import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
   branchPrompt,
   DICTATED,
   EXPLAIN,
   handover,
+  isHandover,
   isDetail,
   MAX_POINTS,
   mayNeedAll,
@@ -37,6 +39,8 @@ const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 // A shorter reply is its own summary: not worth a model call.
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
+const RELOADED =
+  'Duckie was reloaded, which closed the microphone. Press Talk to go on.'
 const NOT_INSTALLED =
   'To talk by voice, run /duckie setup (downloads about 500 MB or more, depending on the voice).'
 const VOICE_NAME = /^(?:[a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$/
@@ -79,6 +83,8 @@ const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
 const tick = atom({ plugin: 'duckie', key: 'tick' } as const, 0)
 // The last loudnesses heard, 0 to 7: apart too, since they change all the time.
 const wave = atom({ plugin: 'duckie', key: 'wave' } as const, [] as number[])
+// What is being said right now, before the pause that ends it.
+const live = atom({ plugin: 'duckie', key: 'live' } as const, '')
 const WAVE_KEPT = 4
 const FRAME_MS = 350
 const UNSPOKEN_MS = 6000
@@ -417,6 +423,17 @@ const obey = async ($: EngineInterface, news: News) => {
     return
   }
 
+  if (news.type === 'partial') {
+    const { ears } = await read($, duck)
+    await update($, live, () => (ears === 'hearing' ? (news.text ?? '').replace(/[.…]+$/, '') : ''))
+
+    return
+  }
+
+  if (news.type === 'heard' || news.type === 'quiet' || news.type === 'listening') {
+    await update($, live, () => '')
+  }
+
   if (news.level !== undefined) {
     await set($, {
       sound: { level: news.level, isVoice: news.type === 'heard' },
@@ -658,16 +675,32 @@ const follow = async ($: EngineInterface, text: string) => {
     await cancel($)
   } else if (order === 'stop') {
     await leave($, isGoodbye(text) ? 'bye' : 'quiet')
-  } else if (order === 'do' && aim === 'branch' && branch.length > 0) {
+  } else if (aim === 'branch' && branch.length > 0 && (order === 'do' || isHandover(text))) {
     await pair($)
     // Not awaited here or below: the next words must be heard meanwhile.
     void send($, handover(branch, text), text)
   } else if (aim === 'task') {
-    await set($, { draft: `${draft} ${text}`.trim() })
-    await waitToSend($)
+    await gather($, text)
   } else {
     void ask($, text)
   }
+}
+
+/** Adds words to what is not sent yet, or fixes those already there. */
+const gather = async ($: EngineInterface, text: string) => {
+  const { draft } = await read($, duck)
+  const fix = draft === '' ? undefined : fixIn(text)
+  const mended = fix === 'last' ? dropLast(draft) : fix && mend(draft, fix)
+
+  // A fix to something they did not say is no fix: those are words like others.
+  if (mended === undefined) {
+    await set($, { draft: `${draft} ${text}`.trim() })
+  } else {
+    await set($, { draft: mended })
+    await say($, fix === 'last' ? linesIn(language).dropped : linesIn(language).fixed)
+  }
+
+  await waitToSend($)
 }
 
 /** From here on, what the person says goes to the task. */
@@ -740,6 +773,18 @@ const waitToSend = async ($: EngineInterface) => {
 
   if ((await read($, duck)).draft !== '') {
     sending = $.clock.after(settings.sendPause, () => void sendDraft($))
+  }
+}
+
+/** Moves the words to the prompt, where they wait for the person to send them. */
+const editByHand = async ($: EngineInterface) => {
+  sending?.cancel()
+  const { draft } = await read($, duck)
+
+  if (draft !== '') {
+    await set($, { draft: '' })
+    await $.prompt.fill({ text: draft, mode: 'append' })
+    $.ui.toast('Fix it in the prompt and press Enter. The microphone stays open.')
   }
 }
 
@@ -1025,6 +1070,7 @@ const deafen = async ($: EngineInterface) => {
   }
 
   sending?.cancel()
+  await update($, live, () => '')
   const { draft } = await read($, duck)
   await set($, {
     isListening: false,
@@ -1412,6 +1458,11 @@ const choose = async ($: EngineInterface, key: OptionKey) => {
     await sendDraft($)
   } else if (key === 'discard') {
     await discard($)
+  } else if (key === 'edit') {
+    await editByHand($)
+  } else if (key === 'shorten') {
+    await set($, { draft: dropLast((await read($, duck)).draft) })
+    await waitToSend($)
   } else if (key === 'pair') {
     await pair($)
     await listen($, true)
@@ -1499,6 +1550,7 @@ export const register: Register = (on, options) => {
     const plainOnes = linesIn(language).manners
     manners = settings.hasOwnPhrases ? ownManners(options, plainOnes) : plainOnes
     // A reload loses the request and the microphone, which only the person opens.
+    const before = await read($, duck)
     await set($, {
       isThinking: false,
       isSpeaking: false,
@@ -1515,7 +1567,13 @@ export const register: Register = (on, options) => {
       ears: 'off',
       chats: null,
       waiting: [],
+      problem: before.isListening ? RELOADED : '',
     })
+    await update($, live, () => '')
+
+    if (before.draft !== '') {
+      await $.prompt.fill({ text: before.draft, mode: 'append' })
+    }
 
     if (e.isInteractive) {
       void open($)
@@ -1844,11 +1902,15 @@ export const register: Register = (on, options) => {
           </Text>
         )}
 
-        {now.isListening && now.aim === 'task' && now.draft === '' && (
+        {now.isListening && now.aim === 'task' && now.draft === '' && (await read($, live)) === '' && (
           <Box gap={1}>
             <Box mono><Text dimColor>{drawNest(0)}</Text></Box>
             <Text dimColor>Empty: what you say gathers here</Text>
           </Box>
+        )}
+
+        {now.draft === '' && (await read($, live)) !== '' && (
+          <Text dimColor>{await read($, live)}…</Text>
         )}
 
         {now.draft !== '' && (
@@ -1857,7 +1919,10 @@ export const register: Register = (on, options) => {
               <Box mono><Text color="warning">{drawNest(now.draft.split(' ').length)}</Text></Box>
               <Text bold color="warning">Not sent yet · {now.draft.split(' ').length} words</Text>
             </Box>
-            <Text>{now.draft.length > 300 ? `…${now.draft.slice(-300)}` : now.draft}</Text>
+            <Text>
+              {now.draft.length > 300 ? `…${now.draft.slice(-300)}` : now.draft}
+              {(await read($, live)) !== '' && <Text dimColor> {await read($, live)}…</Text>}
+            </Text>
             <Text dimColor>
               I send it after {settings.sendPause / 1000} s of silence, or say "send it"
             </Text>

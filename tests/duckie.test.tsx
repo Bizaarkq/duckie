@@ -4,6 +4,7 @@ import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { barOf, decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
+import { dropLast, fixIn, mend } from '../hooks/correct'
 import { drawDuck, drawNest, drawWaves, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
 import { isGoodbye, parseManners } from '../hooks/manners'
@@ -17,6 +18,7 @@ import {
   summaryPrompt,
   speakable,
   splitSpeech,
+  isHandover,
   spokenOrder,
 } from '../hooks/text'
 
@@ -1390,5 +1392,100 @@ test('the pane shows the live waves only with the microphone open', async ($, on
   expect(await ui.find({ type: 'Text', text: /▁▁▁█ \)\)\)/ })).toBeDefined()
   await $.command.run({ ...COMMAND, args: 'stop' })
   expect(await ui.find({ type: 'Text', text: /▁/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a fix is told from words for Claude', () => {
+  expect(fixIn('Corregí login por logout.')).toEqual({ wrong: 'login', right: 'logout' })
+  expect(fixIn('No dije login, dije logout')).toEqual({ wrong: 'login', right: 'logout' })
+  expect(fixIn('Correct log in to logout.')).toEqual({ wrong: 'log in', right: 'logout' })
+  expect(fixIn('I didn’t say login, I said logout.')).toEqual({ wrong: 'login', right: 'logout' })
+  expect(fixIn('Duki se escribe D, U, C, K, I, E.')).toEqual({ wrong: 'Duki', right: 'duckie' })
+  expect(fixIn('Duki se escribe de u ce ka i e')).toEqual({ wrong: 'Duki', right: 'duckie' })
+  expect(fixIn('Duki is spelled D-U-C-K-I-E')).toEqual({ wrong: 'Duki', right: 'duckie' })
+  expect(fixIn('No dice botón, dice menú.')).toEqual({ wrong: 'botón', right: 'menú' })
+  expect(fixIn('Borrá lo último')).toBe('last')
+  expect(fixIn('Por lo último.')).toBe('last')
+  expect(fixIn('Por lo último que vimos, falta el login')).toBeUndefined()
+  expect(fixIn('Delete the last sentence.')).toBe('last')
+  for (const text of ['Cambiá rojo por azul', 'Change red to blue', 'Borrá la última fila de la tabla']) {
+    expect(fixIn(text)).toBeUndefined()
+  }
+})
+
+test('a fix lands on what sounds the most like it, and on nothing else', () => {
+  const fix = (draft: string, wrong: string, right: string) => mend(draft, { wrong, right })
+  expect(fix('Que tenba cumpleaños, sí.', 'tenga', 'tenga')).toBe('Que tenga cumpleaños, sí.')
+  expect(fix('Arreglá el log in, ya.', 'login', 'logout')).toBe('Arreglá el logout, ya.')
+  expect(fix('Duki habla.', 'duki', 'duckie')).toBe('Duckie habla.')
+  expect(fix('Hola mundo.', 'servidor', 'x')).toBeUndefined()
+  expect(dropLast('Uno. Dos tres.')).toBe('Uno.')
+  expect(dropLast('Solo una')).toBe('')
+})
+
+test('dictated words show as they are said, and can be fixed before they go', async ($, on) => {
+  const { seen, clock, hear, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  const ui = await $.ui.mount(PANE)
+  await hear({ type: 'hearing' })
+  await hear({ type: 'partial', text: 'Revisá el' })
+  expect(await ui.find({ type: 'Text', text: /Revisá el…/ })).toBeDefined()
+  await say('Revisá el login.')
+  expect(await ui.find({ type: 'Text', text: /Revisá el…/ })).toBeUndefined()
+  // One that comes late, once the phrase has ended, is not shown.
+  await hear({ type: 'partial', text: 'Revisá el log' })
+  expect(await ui.find({ type: 'Text', text: /el log…/ })).toBeUndefined()
+  await say('Y esto no.')
+  await say('Borrá lo último.')
+  await say('No dije login, dije logout.')
+  expect(seen.task).toEqual([])
+  await clock.advance(4000)
+  await clock.settle()
+  expect(seen.task.length).toBe(1)
+  expect(seen.task[0]).toMatch(/^Revisá el logout\.\n/)
+  await ui.unmount()
+})
+
+test('a long sentence may take the side talk to the conversation', async ($, on) => {
+  const { seen, say } = await talking($, on, 'Se puede.')
+  await say('¿Se puede ver en tiempo real?')
+  await say(
+    'Perfecto, entonces llévalo a la conversación y trabajémosla aquí, o sea, trabajémosla juntos en la conversación actual.',
+  )
+  expect(seen.task[0]).toMatch(/ver en tiempo real[\s\S]*Se puede\./)
+  expect(isHandover('Sí, great, then take it to the conversation and work there')).toBe(true)
+  expect(isHandover('¿Podés llevar todo esto a la conversación?')).toBe(true)
+  for (const text of [
+    'El botón lleva el texto a la conversación',
+    '¿Cómo se lleva algo a la conversación?',
+    'No quiero llevarlo a la conversación',
+    'How do I send it to the conversation?',
+  ]) {
+    expect(isHandover(text)).toBe(false)
+  }
+})
+
+test('a reload says that it closed the microphone', async ($, on) => {
+  const { say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /was reloaded, which closed the microphone/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('what is not sent yet can be cut or fixed by hand', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  await say('Revisá el login.')
+  await say('Esto no va.')
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'shorten' })
+  expect(await ui.find({ type: 'Text', text: /Esto no va/ })).toBeUndefined()
+  await ui.press({ key: 'edit' })
+  await clock.advance(5000)
+  await clock.settle()
+  expect(seen.drafts).toEqual(['Revisá el login.'])
+  expect(seen.task).toEqual([])
   await ui.unmount()
 })
