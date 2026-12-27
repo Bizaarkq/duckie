@@ -3,10 +3,13 @@
 //
 // It reads one JSON object per line and answers the same way:
 //   in:  { type: 'listen', on }  { type: 'say', id, text, isLast }  { type: 'hush' }
-//        { type: 'busy', on }
+//        { type: 'busy', on }  { type: 'standby' }
 //        `intro` on a 'say' is spoken first when another session's duck spoke last.
 //   out: ready | listening | hearing | heard { text, level } | quiet { level } | spoken { id } | idle
-//        taken { name } | error { message }
+//        taken { name } | error { message } | standby | woken { text }
+//
+// On standby it only waits to be called by its name: nothing else it hears is
+// told to anyone.
 //
 // No audio is stored or leaves this machine.
 import { spawn } from 'node:child_process'
@@ -17,7 +20,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { createFlock } from './flock.mjs'
-import { barOf, decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
+import { afterWake, barOf, decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
 import { folderOf, installedFor, packed, voicesIn } from './voices.mjs'
 
 const HOME = process.env.DUCKIE_HOME ?? join(homedir(), '.local/share/duckie')
@@ -40,6 +43,8 @@ const INTERRUPT_WINDOWS = Math.ceil((0.5 * MIC_RATE) / WINDOW)
 const LEAD_SAMPLES = MIC_RATE * 0.6
 const FORGOTTEN_MIC_MS = 180_000
 const UNUSED_MS = 60_000
+// A call comes first in a phrase: no need to transcribe all a television says.
+const CALL_SAMPLES = MIC_RATE * 6
 const STUCK_MS = 120_000
 
 const arg = (name, fallback) => {
@@ -259,6 +264,10 @@ let mic = null
 let lastHeardAt = 0
 // The task is running: silence is waiting, not a forgotten microphone.
 let isBusy = false
+// With no hands to open the microphone again, it rests instead of closing.
+const isHandsFree = process.argv.includes('--hands-free')
+const callName = word('call-name', 'Duckie')
+let isStandby = false
 
 const loadEars = () =>
   (ears ??= sherpa.OfflineRecognizer.createAsync({
@@ -316,6 +325,19 @@ const deafen = () => {
   mic = null
   flock.dropEars()
   old?.kill()
+}
+
+const standBy = () => {
+  isStandby = true
+  if (mic?.source) tell({ type: 'standby' })
+  else void listen().catch(fail)
+}
+
+const attend = () => {
+  isStandby = false
+  lastHeardAt = Date.now()
+  if (mic?.source) tell({ type: 'listening' })
+  else void listen().catch(fail)
 }
 
 const listen = async () => {
@@ -381,7 +403,23 @@ const listen = async () => {
   let work = Promise.resolve()
   lastHeardAt = Date.now()
 
+  /** On standby: wakes when called, and forgets the rest. */
+  const called = async (samples, over, loud) => {
+    if (loud < TALK_WINDOWS) return
+    const start = await transcribe(samples.slice(0, CALL_SAMPLES))
+    if (afterWake(start, callName) === undefined) return
+    if (over !== null && isEcho(start, over)) return
+    const text = samples.length > CALL_SAMPLES ? await transcribe(samples) : start
+    if (mic !== mine || !isStandby) return
+    isStandby = false
+    lastHeardAt = Date.now()
+    hush()
+    flock.hushOthers()
+    tell({ type: 'woken', text: afterWake(text, callName) ?? '' })
+  }
+
   const heard = async (samples, over, loud, level) => {
+    if (isStandby) return called(samples, over, loud)
     const isLoud = loud >= (over === null ? TALK_WINDOWS : INTERRUPT_WINDOWS)
     const text = isLoud ? await transcribe(samples) : ''
     const isPerson =
@@ -453,7 +491,7 @@ const listen = async () => {
     vad.acceptWaveform(window)
     talk.push(window)
     levels.push(level)
-    wave(level)
+    if (!isStandby) wave(level)
     size += window.length
 
     if (!vad.isDetected() && !isTalking) {
@@ -471,7 +509,7 @@ const listen = async () => {
 
     const loud = levels.filter(level => level >= minLevel).length
 
-    if (isTalking && !isShown && overlapped === null && loud >= TALK_WINDOWS) {
+    if (!isStandby && isTalking && !isShown && overlapped === null && loud >= TALK_WINDOWS) {
       isShown = true
       tell({ type: 'hearing' })
     }
@@ -482,7 +520,7 @@ const listen = async () => {
 
     const inAir = saying.id !== null ? saying.text : flock.heard()
 
-    if (isTalking && inAir !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
+    if (!isStandby && isTalking && inAir !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
       overlapped = inAir
       void interrupt(join32(talk, size), inAir).catch(fail)
     }
@@ -518,7 +556,7 @@ const listen = async () => {
       step(window)
     }
   })
-  tell({ type: 'listening' })
+  tell({ type: isStandby ? 'standby' : 'listening' })
 }
 
 // ---- Life ----
@@ -537,8 +575,13 @@ setInterval(() => {
     lastUsedAt = now
 
     // A forgotten microphone goes off by itself.
-    if (now - lastHeardAt > FORGOTTEN_MIC_MS) {
-      deafen()
+    if (!isStandby && now - lastHeardAt > FORGOTTEN_MIC_MS) {
+      if (isHandsFree) {
+        isStandby = true
+      } else {
+        deafen()
+      }
+
       tell({ type: 'idle' })
     }
   } else if (now - lastUsedAt > UNUSED_MS) {
@@ -566,7 +609,8 @@ lines.on('line', line => {
     if (message.type === 'say') say(message)
     else if (message.type === 'hush') hush()
     else if (message.type === 'busy') isBusy = message.on
-    else if (message.type === 'listen' && message.on) void listen().catch(fail)
+    else if (message.type === 'listen' && message.on) attend()
+    else if (message.type === 'standby') standBy()
     else if (message.type === 'listen') deafen()
   } catch (error) {
     fail(error)

@@ -149,17 +149,24 @@ export const slips = (a: string, b: string): number => {
 const isLike = (a: string, b: string): boolean =>
   a === b || (Math.min(a.length, b.length) >= 4 && slips(a, b) <= Math.max(a.length, b.length) / 4)
 
-/** The chats that best fit some words: one when it is clear, several on a tie. */
-export const findChats = (said: string, chats: readonly Chat[]): Chat[] => {
+/** What best fits some words: one when it is clear, several on a tie. */
+export const bestOf = <T>(
+  said: string,
+  items: readonly T[],
+  textOf: (item: T) => string,
+): T[] => {
   const wanted = words(said)
-  const scored = chats.map(chat => {
-    const known = words(`${chat.name} ${chat.folder.replace(/[-_]/g, ' ')}`)
+  const scored = items.map(item => {
+    const known = words(textOf(item))
 
-    return { chat, score: wanted.filter(word => known.some(one => isLike(word, one))).length }
+    return { item, score: wanted.filter(word => known.some(one => isLike(word, one))).length }
   })
   const best = Math.max(0, ...scored.map(one => one.score))
 
   return best === 0 || best * 2 < wanted.length
     ? []
-    : scored.filter(one => one.score === best).map(one => one.chat)
+    : scored.filter(one => one.score === best).map(one => one.item)
 }
+
+export const findChats = (said: string, chats: readonly Chat[]): Chat[] =>
+  bestOf(said, chats, chat => `${chat.name} ${chat.folder.replace(/[-_]/g, ' ')}`)

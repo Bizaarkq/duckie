@@ -59,3 +59,26 @@ export const sentences = text =>
     .split(/(?<=[.!?…])\s+|\n+/)
     .map(sentence => sentence.trim())
     .filter(Boolean)
+
+const GREETING = /^(?:hola|oye|oi|ey|hey|che|ok|okay|hello|hi|desperta|despertate|despierta|escucha|escuchame|wake|up)$/
+// A duck's name as it transcribes: Ducky, Docky, Tuki.
+const DUCK = /^(?:[dt][aou](?:ck|k|qu)\w{0,3}|duck|pato)$/
+
+/**
+ * What follows a call to the duck, as in "hello Duckie, what is a mock?": '' when
+ * nothing does, undefined when it is no call. Its name alone calls it too, but
+ * not amid other words, which may only be about it.
+ */
+export const afterWake = (text, name) => {
+  const raw = text.trim().split(/\s+/)
+  const said = raw.map(word => words(word).join(''))
+  const own = words(name)
+  const greetings = said.findIndex(word => !GREETING.test(word))
+
+  if (greetings < 0) return undefined
+  const isOwn = own.length > 0 && own.every((word, i) => said[greetings + i] === word)
+  const size = isOwn ? own.length : DUCK.test(said[greetings]) ? 1 : 0
+  const rest = raw.slice(greetings + size).join(' ')
+
+  return size === 0 || (greetings === 0 && rest !== '') ? undefined : rest
+}

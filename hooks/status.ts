@@ -8,7 +8,11 @@ export type Status = {
   goesTo: string
 }
 
-const wordsOf = (now: Duck): Omit<Status, 'goesTo'> => {
+const wordsOf = (now: Duck, name: string): Omit<Status, 'goesTo'> => {
+  if (now.ears === 'standby') {
+    return { text: `◐ RESTING · say "hello ${name}" to talk`, tone: 'warning' }
+  }
+
   if (!now.isListening) {
     if (now.micAt !== null) {
       return {
@@ -43,7 +47,7 @@ const wordsOf = (now: Duck): Omit<Status, 'goesTo'> => {
 
 /** What the pane says at the top: is it on, and who gets the words. */
 export const statusOf = (now: Duck, name: string): Status => ({
-  ...wordsOf(now),
+  ...wordsOf(now, name),
   goesTo: now.isListening && now.aim === 'branch' ? `${name}, on the side` : 'the current conversation',
 })
 
@@ -51,12 +55,13 @@ export const statusOf = (now: Duck, name: string): Status => ({
 export const statusLine = (now: Duck, name: string): string | undefined => {
   const { text, goesTo } = statusOf(now, name)
 
-  return now.isListening ? `${text} → ${goesTo}` : undefined
+  return now.isListening || now.ears === 'standby' ? `${text} → ${goesTo}` : undefined
 }
 
 /** What this duck is doing, as the ducks of other sessions tell it. */
 export const seenFromAfar = (now: Duck): string => {
   if (now.ears === 'loading') return 'opening it'
+  if (now.ears === 'standby') return 'resting until called'
   if (now.ears === 'hearing') return 'hearing you now'
   if (now.isSpeaking) return 'speaking'
 

@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { barOf, decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
+import { afterWake, barOf, decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
 import { dropLast, fixIn, mend } from '../hooks/correct'
 import { drawDuck, drawNest, drawWaves, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
@@ -11,7 +11,9 @@ import { isGoodbye, parseManners } from '../hooks/manners'
 
 import { findChats, parseChats, spokenChat } from '../hooks/chats'
 import { beforeWait } from '../hooks/wait'
+import { choiceIn, isRepeat, permissionIn } from '../hooks/answer'
 import {
+  asideIn,
   mayNeedAll,
   parsePoints,
   pointLimit,
@@ -167,19 +169,38 @@ const engine = (
     wake()
     await clock.settle()
   }
-  on('process.open', () => {
+  // Another process stays quiet until it is written to: the wait for an answer.
+  const gates = new Map<unknown, () => void>()
+  on('process.open', (_, e) => {
+    if (e.argv[0] === 'cat') {
+      return { value: {} }
+    }
+
     if (!hasHelper) {
       throw new Error('no node')
     }
 
     return { value: {} }
   })
+  on('process.close', () => ({ value: undefined }))
   on('process.send', (_, e) => {
+    if (e.subject.argv[0] === 'cat') {
+      gates.get(e.token)?.()
+
+      return { value: undefined }
+    }
+
     seen.told.push(JSON.parse(e.text))
 
     return { value: undefined }
   })
-  on('process.read', async () => {
+  on('process.read', async (_, e) => {
+    if (e.subject.argv[0] === 'cat') {
+      await new Promise<void>(resolve => gates.set(e.token, resolve))
+
+      return { value: { stream: 'stdout' as const, text: '.' } }
+    }
+
     while (news.length === 0) {
       await new Promise<void>(resolve => {
         wake = resolve
@@ -490,7 +511,6 @@ test('a new voice is installed, kept and used', async ($, on) => {
   const { seen, clock } = engine(on, 'x', true)
   const ran: string[][] = []
   on('ui.toast', () => ({ value: undefined }))
-  on('process.close', () => ({ value: undefined }))
   on('process.spawn', async function* (_, e) {
     ran.push([...e.argv])
     yield { stream: 'stdout' as const, text: 'Ready' }
@@ -799,7 +819,6 @@ test('with no voice chosen, setup leaves the choice to the language', async ($, 
   const { clock } = engine(on, 'x', true)
   const ran: string[][] = []
   on('ui.toast', () => ({ value: undefined }))
-  on('process.close', () => ({ value: undefined }))
   on('process.spawn', async function* (_, e) {
     ran.push([...e.argv])
     yield { stream: 'stdout' as const, text: 'Ready: es_ES-x-low' }
@@ -1591,4 +1610,237 @@ test('stop with nothing waiting to be sent still closes the microphone', async (
   await say('Trabajemos juntos')
   await say('Stop')
   expect(seen.told.some(one => one.type === 'listen' && one.on === false)).toBe(true)
+})
+
+test('only a call by name wakes the duck, and what follows is kept', () => {
+  for (const text of ['Hola, Duckie.', 'Hey Ducky', 'Ok, Tuki.', 'Duckie.', 'Wake up, Duckie!']) {
+    expect(afterWake(text, 'Duckie')).toBe('')
+  }
+  expect(afterWake('Hola, Duckie, ¿qué es un mock?', 'Duckie')).toBe('¿qué es un mock?')
+  expect(afterWake('Hola Don Pepe', 'Don Pepe')).toBe('')
+  for (const text of ['Hola, Marta.', 'Hola', 'Duckie es un plugin', 'Ayer probé a Duckie', '']) {
+    expect(afterWake(text, 'Duckie')).toBeUndefined()
+  }
+})
+
+test('a permission takes a whole phrase to allow, and any plain no to deny', () => {
+  for (const text of ['Sí, permitilo.', 'Si permitido.', 'Permítelo', 'Lo autorizo', 'Autorizalo', 'Yes, allow it', 'I approve it']) {
+    expect(permissionIn(text)).toBe('allow')
+  }
+  for (const text of ['No', 'No, no.', 'No lo permitas', 'No permitido', 'No, no lo autorizo', 'Rechazalo', "Don't allow it", 'No lo hagas']) {
+    expect(permissionIn(text)).toBe('deny')
+  }
+  for (const text of ['Sí', 'Dale, sí', 'Yes', 'Go ahead']) {
+    expect(permissionIn(text)).toBe('unsure')
+  }
+  for (const text of ['¿Qué hace ese comando?', 'No sé qué es eso', 'Permitilo solo si no borra nada', 'Do not']) {
+    expect(permissionIn(text)).toBeUndefined()
+  }
+  expect(isRepeat('Repetilo')).toBe(true)
+  expect(isRepeat('Repetí la prueba del login')).toBe(false)
+})
+
+test('a question is answered by number, by name or in own words', () => {
+  const asked = {
+    question: '¿Qué base usamos?',
+    options: [{ label: 'PostgreSQL (Recommended)' }, { label: 'SQLite' }, { label: 'Archivo plano' }],
+  }
+  expect(choiceIn('La dos', asked)).toBe('SQLite')
+  expect(choiceIn('Opción número uno.', asked)).toBe('PostgreSQL (Recommended)')
+  expect(choiceIn('the third', asked)).toBe('Archivo plano')
+  expect(choiceIn('Quiero el archivo plano', asked)).toBe('Archivo plano')
+  expect(choiceIn('Mi respuesta es Redis en memoria.', asked)).toBe('Redis en memoria')
+  for (const text of ['¿Qué es SQLite?', 'No sé', 'La siete', 'La dos y la tres']) {
+    expect(choiceIn(text, asked)).toBeUndefined()
+  }
+  expect(choiceIn('La uno y la tres', { ...asked, multiSelect: true })).toBe(
+    'PostgreSQL (Recommended), Archivo plano',
+  )
+})
+
+const lastSaid = (told: { type: string; text?: string }[]) =>
+  told.findLast(one => one.type === 'say')?.text
+const RM = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -r dist' } }
+
+test('a permission is told and answered aloud, and a bare yes is not enough', async ($, on) => {
+  on('classic.PermissionRequest', () => ({}))
+  const { seen, clock, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  const answer = $.classic.PermissionRequest(RM as never)
+  await clock.advance(1)
+  await clock.settle()
+  expect(lastSaid(seen.told)).toMatch(/permission to use Bash: rm -r dist\. Say "yes, allow it"/)
+  await say('Sí')
+  expect(lastSaid(seen.told)).toMatch(/^Say "yes, allow it"/)
+  await say('La verdad no entendí')
+  expect(lastSaid(seen.told)).toMatch(/rm -r dist/)
+  await say('Sí, permitilo')
+  expect((await answer).decision).toEqual({ behavior: 'allow' })
+  expect(lastSaid(seen.told)).toBe('Allowed, this once.')
+
+  const other = $.classic.PermissionRequest(RM as never)
+  await clock.settle()
+  await say('No')
+  expect((await other).decision).toEqual({ behavior: 'deny' })
+  await clock.advance(20_000)
+  await clock.settle()
+  expect(seen.task).toEqual([])
+})
+
+test('two permissions are told one after the other', async ($, on) => {
+  on('classic.PermissionRequest', () => ({}))
+  const { seen, clock, say } = await talking($, on, 'x')
+  const first = $.classic.PermissionRequest(RM as never)
+  await clock.settle()
+  const second = $.classic.PermissionRequest({ ...RM, tool_input: { command: 'npm test' } } as never)
+  await clock.settle()
+  expect(lastSaid(seen.told)).toMatch(/rm -r dist/)
+  await say('No')
+  expect((await first).decision).toEqual({ behavior: 'deny' })
+  expect(lastSaid(seen.told)).toMatch(/npm test/)
+  await say('Permitilo')
+  expect((await second).decision).toEqual({ behavior: 'allow' })
+})
+
+test('a permission answered on screen stops waiting for the voice', async ($, on) => {
+  on('classic.PermissionRequest', () => ({}))
+  on('classic.PostToolUse', () => ({}))
+  const { clock, say, seen } = await talking($, on, 'Un comando.')
+  const answer = $.classic.PermissionRequest(RM as never)
+  await clock.settle()
+  await $.classic.PostToolUse({ ...RM, hook_event_name: 'PostToolUse' } as never)
+  await clock.settle()
+  expect((await answer).decision).toBeUndefined()
+  await say('¿Qué es rm?')
+  expect(seen.forks.length).toBe(1)
+})
+
+test('with the microphone off, a permission is left to the screen', async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  on('classic.PermissionRequest', () => ({}))
+  await $.session.start(START)
+  await clock.settle()
+  expect((await $.classic.PermissionRequest(RM as never)).decision).toBeUndefined()
+  expect(seen.told).toEqual([])
+})
+
+test('questions are answered aloud, one after another', async ($, on) => {
+  on('tool.call', { tool: 'AskUserQuestion' }, () => new Promise<never>(() => {}))
+  const { seen, clock, say } = await talking($, on, 'x')
+  const option = (label: string) => ({ label, description: '' })
+  const questions = [
+    { question: 'Which base?', header: 'Base', multiSelect: false, options: [option('Postgres'), option('SQLite')] },
+    { question: 'Which tests?', header: 'Tests', multiSelect: true, options: [option('Unit'), option('Browser')] },
+  ]
+  const answer = $.tool.call({ tool: 'AskUserQuestion', questions } as never)
+  await clock.advance(1)
+  await clock.settle()
+  expect(lastSaid(seen.told)).toMatch(/^Which base\? 1, Postgres\. 2, SQLite\. Say the number/)
+  await say('La dos')
+  expect(lastSaid(seen.told)).toMatch(/^Which tests\?/)
+  await say('Unit y browser')
+  const { result } = (await answer) as unknown as { result: { answers: object } }
+  expect(result.answers).toEqual({ 'Which base?': 'SQLite', 'Which tests?': 'Unit, Browser' })
+})
+
+const HANDS_FREE = { handsFree: true }
+
+test('hands free, it rests until called and never closes', { options: HANDS_FREE }, async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'Un doble.', true)
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start(START)
+  await clock.advance(1000)
+  await clock.settle()
+  expect(seen.told).toEqual([{ type: 'standby' }])
+  const ui = await $.ui.mount(PANE)
+  const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  expect(await shows(/◐ RESTING · say "hello Duckie"/)).toBe(true)
+  expect(await shows(/goes to: the current conversation/)).toBe(true)
+
+  await hear({ type: 'woken', text: '¿Qué es un mock?' })
+  await clock.settle()
+  expect(await shows(/● ON/)).toBe(true)
+  expect(seen.forks.length).toBe(1)
+
+  await hear({ type: 'idle' })
+  await clock.settle()
+  expect(lastSaid(seen.told)).toMatch(/Say "hello Duckie" to call me/)
+  expect(await shows(/RESTING/)).toBe(true)
+
+  await hear({ type: 'woken', text: '' })
+  expect(lastSaid(seen.told)).toBe('Hi! I am listening.')
+  await hear({ type: 'heard', text: 'Chau Duckie' })
+  await clock.settle()
+  expect(await shows(/RESTING/)).toBe(true)
+  expect(seen.told.some(one => one.type === 'listen' && one.on === false)).toBe(false)
+
+  // Lost, it comes back; closed on screen, it stays closed.
+  await hear({ type: 'error', message: 'no-microphone' })
+  expect(await shows(/RESTING/)).toBe(false)
+  await clock.advance(11_000)
+  await clock.settle()
+  expect(await shows(/RESTING/)).toBe(true)
+  await ui.press({ key: 'stop' })
+  await clock.advance(30_000)
+  await clock.settle()
+  expect(await shows(/○ OFF/)).toBe(true)
+  await ui.unmount()
+})
+
+test('resting, it opens to ask for a permission and rests again', { options: HANDS_FREE }, async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  on('classic.PermissionRequest', () => ({}))
+  await $.session.start(START)
+  await clock.advance(1000)
+  await clock.settle()
+  const answer = $.classic.PermissionRequest(RM as never)
+  await clock.settle()
+  expect(seen.told.some(one => one.type === 'listen' && one.on === true)).toBe(true)
+  await hear({ type: 'listening' })
+  // Someone else in the room.
+  await hear({ type: 'heard', text: '¿Vamos a comer?' })
+  await clock.settle()
+  expect(seen.forks).toEqual([])
+  await hear({ type: 'heard', text: 'Sí, permitilo' })
+  expect((await answer).decision).toEqual({ behavior: 'allow' })
+  await clock.settle()
+  expect(seen.told.filter(one => one.type === 'standby').length).toBe(2)
+})
+
+test('something asked in passing is answered aside, and work goes on', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'Un doble.')
+  await say('Trabajemos juntos')
+  await say('Agregá un test')
+  await say('Por cierto, ¿qué es un mock?')
+  expect(seen.forks.length).toBe(1)
+  expect(seen.forks[0]).toMatch(/They now ask:\n¿qué es un mock\?$/)
+  await clock.advance(4000)
+  await clock.settle()
+  expect(seen.task.length).toBe(1)
+  expect(seen.task[0]).toMatch(/^Agregá un test\n/)
+  // The next long reply is told as always.
+  await $.turn.complete(finished(LONG))
+  await clock.advance(1)
+  await clock.settle()
+  expect(lastSaid(seen.told)).toBe('Un doble.')
+
+  await say('By the way, what is a stub?')
+  await say('Mételo a la conversación')
+  expect(seen.task.at(-1)).toMatch(/what is a stub\?/)
+})
+
+test('an aside is told by how it begins', () => {
+  expect(asideIn('Espera, by the way, quiero saber esto')).toBe('quiero saber esto')
+  expect(asideIn('Una pregunta aparte: ¿qué hora es?')).toBe('¿qué hora es?')
+  for (const text of ['Por cierto', 'Agregá una nota aparte en el README', 'Tengo una duda con el login']) {
+    expect(asideIn(text)).toBeUndefined()
+  }
+})
+
+test('the talk is handed over in the words people use', () => {
+  for (const text of ['Mételo a la conversación', 'Metelo en la conversación', 'Pasá la conversación', 'Pasale la conversación a Claude']) {
+    expect(spokenOrder(text)).toBe('do')
+  }
+  expect(isHandover('Me gusta, entonces mételo a la conversación y seguimos')).toBe(true)
+  expect(spokenOrder('Pasá la conversación a un archivo')).toBeUndefined()
 })

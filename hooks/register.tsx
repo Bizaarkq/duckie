@@ -14,6 +14,7 @@ import { doingOf, elapsed, seenFromAfar, statusLine, statusOf } from './status'
 import { dropLast, fixIn, mend } from './correct'
 import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
+  asideIn,
   branchPrompt,
   DICTATED,
   EXPLAIN,
@@ -32,6 +33,8 @@ import {
 } from './text'
 import type { Detail } from './text'
 import { beforeWait } from './wait'
+import { choiceIn, isRepeat, permissionIn } from './answer'
+import type { Question } from './answer'
 
 const PANE = 'duckie'
 // A light request carries only what it needs, never the conversation. The cap
@@ -101,6 +104,10 @@ const MIC = 'mic'
 const MIC_FRESH_MS = 10_000
 const MIC_STALE_MS = 25_000
 const CALL_CHECK_MS = 1000
+// Between tries to have the microphone back, with no hands to open it.
+const EAR_RETRY_MS = 10_000
+// Of what a tool will do, as much as is worth hearing.
+const TOLD_LENGTH = 160
 const WAITING_CHECK_MS = 10_000
 // Shared by every duck, so a call dismissed in one is gone from all.
 const DISMISSED = 'dismissed'
@@ -158,6 +165,8 @@ type Settings = {
   rate: number
   pause: number
   minLevel: number
+  /** Never needs a key: the microphone rests instead of closing. */
+  isHandsFree: boolean
   isAnimated: boolean
   readsAll: boolean
   /** Empty for the session's own. */
@@ -178,6 +187,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   pause: Number(options.pause) || 1,
   minLevel: Number(options.minLevel) || -45,
   sendPause: (Number(options.sendPause) || 4) * 1000,
+  isHandsFree: options.handsFree === true,
   isAnimated: options.animation !== false,
   readsAll: options.fullContext === true,
   model: String(options.model ?? '').trim(),
@@ -229,6 +239,21 @@ let heldQuestion = ''
 let lastSend = 0
 let micNote: Promise<void> = Promise.resolve()
 let micNoted = 0
+// Hands free, the microphone comes back by itself unless the person closed it.
+let mayListenAlone = false
+let lastEarTry = -Infinity
+
+/** Something Claude waits for that can be answered aloud. */
+type Ask = {
+  told: () => string
+  /** What the duck says back; undefined when those words answer nothing. */
+  take: (text: string) => string | undefined
+}
+
+// One is told at a time, in the order they came.
+let asks: Ask[] = []
+// The microphone was resting and opened only to hear an answer.
+let isOpenToAsk = false
 
 const set = async ($: EngineInterface, change: Partial<Duck>) => {
   const now = await update($, duck, old => ({ ...old, ...change }))
@@ -255,7 +280,7 @@ const isMicNote = (value: unknown): value is MicNote =>
 /** Tells the other sessions' ducks what this one's microphone is up to. */
 const noteMic = ($: EngineInterface, now: Duck) => {
   const text = seenFromAfar(now)
-  const isMine = now.isListening && now.ears !== 'off'
+  const isMine = now.ears !== 'off' && (now.isListening || now.ears === 'standby')
 
   // One at a time, or an older note could land last.
   micNote = micNote
@@ -278,13 +303,15 @@ const noteMic = ($: EngineInterface, now: Duck) => {
 const seeMic = async ($: EngineInterface) => {
   const now = await read($, duck)
 
-  if (now.isListening && now.ears !== 'off') {
+  if (now.ears !== 'off') {
     if ((await $.clock.now()) - micNoted > MIC_FRESH_MS) {
       noteMic($, now)
     }
   }
 
-  if (!now.isOpen) {
+  const isAlone = settings.isHandsFree && mayListenAlone && now.ears === 'off'
+
+  if (!now.isOpen && !isAlone) {
     return
   }
 
@@ -297,6 +324,22 @@ const seeMic = async ($: EngineInterface) => {
 
   if (JSON.stringify(micAt) !== JSON.stringify(now.micAt)) {
     await set($, { micAt })
+  }
+
+  const at = await $.clock.now()
+
+  if (isAlone && !isTheirs && !isHelperMissing && at - lastEarTry >= EAR_RETRY_MS) {
+    lastEarTry = at
+    await standBy($)
+  }
+}
+
+/** Waits to be called by name, hearing nothing else. */
+const standBy = async ($: EngineInterface) => {
+  await set($, { isListening: false, ears: 'standby' })
+
+  if (!(await tell($, { type: 'standby' }))) {
+    await set($, { ears: 'off' })
   }
 }
 
@@ -347,6 +390,9 @@ const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
         sessionId,
         '--name',
         whoAmI(),
+        '--call-name',
+        settings.name,
+        ...(settings.isHandsFree ? ['--hands-free'] : []),
       ],
     })
     helper = token
@@ -444,6 +490,23 @@ const obey = async ($: EngineInterface, news: News) => {
     await update($, live, () => '')
   }
 
+  if (news.type === 'standby') {
+    return
+  }
+
+  if (news.type === 'woken') {
+    const words = news.text ?? ''
+    await set($, { isListening: true, ears: 'on', problem: '' })
+
+    if (words === '') {
+      await say($, await oneOf($, manners.hello))
+    } else {
+      await follow($, words)
+    }
+
+    return
+  }
+
   if (news.level !== undefined) {
     await set($, {
       sound: { level: news.level, isVoice: news.type === 'heard' },
@@ -485,10 +548,19 @@ const obey = async ($: EngineInterface, news: News) => {
     await set($, { isSpeaking: false, telling: null })
   } else if (news.type === 'idle') {
     // Never in silence: they may still believe it hears them.
+    if (settings.isHandsFree) {
+      await stop($, true)
+      await say($, linesIn(language).resting(settings.name))
+
+      return
+    }
+
     await leave($)
     $.ui.toast('Microphone closed: 3 minutes without hearing you. Press Talk to go on.')
   } else if (news.type === 'taken') {
     await deafen($)
+    mayListenAlone = true
+    lastEarTry = await $.clock.now()
     $.ui.toast(`The microphone moved to ${news.name}`)
   } else if (news.type === 'error') {
     await trouble($, news.message ?? '')
@@ -641,6 +713,10 @@ const answerCall = async ($: EngineInterface) => {
 }
 
 const follow = async ($: EngineInterface, text: string) => {
+  if (await answerAsk($, text)) {
+    return
+  }
+
   const chat = spokenChat(text, settings.name)
 
   if (chat !== undefined) {
@@ -656,6 +732,7 @@ const follow = async ($: EngineInterface, text: string) => {
 
   const { aim, branch, draft, isPairing, report } = await read($, duck)
   const order = spokenOrder(text)
+  const aside = asideIn(text)
   const before = beforeWait(text, draft !== '')
 
   if (before !== undefined) {
@@ -687,20 +764,211 @@ const follow = async ($: EngineInterface, text: string) => {
   } else if (order === 'back' && isPairing) {
     await pair($)
   } else if (order === 'back') {
-    await back($)
+    await back($, settings.isHandsFree)
   } else if (order === 'cancel' || (order === 'stop' && aim === 'task' && turn !== undefined)) {
     await cancel($)
   } else if (order === 'stop') {
-    await leave($, isGoodbye(text) ? 'bye' : 'quiet')
-  } else if (aim === 'branch' && branch.length > 0 && (order === 'do' || isHandover(text))) {
+    await leave($, isGoodbye(text) ? 'bye' : 'quiet', settings.isHandsFree)
+  } else if (
+    branch.length > 0 &&
+    (isHandover(text) || (aim === 'branch' && order === 'do'))
+  ) {
     await pair($)
     // Not awaited here or below: the next words must be heard meanwhile.
     void send($, handover(branch, text), text)
+  } else if (aim === 'task' && aside !== undefined) {
+    // What is not sent yet waits for the answer, which sending would cut.
+    void ask($, aside).then(() => waitToSend($))
   } else if (aim === 'task') {
     await gather($, text)
   } else {
     void ask($, text)
   }
+}
+
+const tellAsk = async ($: EngineInterface) => {
+  const [first] = asks
+
+  if (first === undefined) {
+    return
+  }
+
+  if ((await read($, duck)).ears === 'standby') {
+    isOpenToAsk = true
+    await listen($)
+  }
+
+  await say($, first.told())
+}
+
+/** Takes words as the answer Claude waits for; false when they are not one. */
+const answerAsk = async ($: EngineInterface, text: string): Promise<boolean> => {
+  const [first] = asks
+
+  if (first === undefined) {
+    return false
+  }
+
+  if (isRepeat(text)) {
+    await tellAsk($)
+
+    return true
+  }
+
+  const reply = first.take(text)
+
+  if (reply !== undefined) {
+    await say($, reply)
+
+    return true
+  }
+
+  const isOrder = spokenOrder(text) !== undefined || beforeWait(text) !== undefined
+  const { aim } = await read($, duck)
+
+  // Opened only for this, it hears a room where nobody was talking to it.
+  if (isOpenToAsk) {
+    return !isOrder
+  }
+
+  // They may ask the duck about it, but nothing half understood goes to Claude.
+  if (isOrder || aim === 'branch') {
+    return false
+  }
+
+  await say($, first.told())
+
+  return true
+}
+
+/** Tells what Claude waits for, until `isOver` or the words that answer it. */
+const awaitAsk = async ($: EngineInterface, ask: Ask, isOver: Promise<unknown>) => {
+  asks = [...asks, ask]
+
+  if (asks.length === 1) {
+    void tellAsk($)
+  }
+
+  await isOver.catch(() => undefined)
+  const wasFirst = asks[0] === ask
+  asks = asks.filter(one => one !== ask)
+
+  if (asks.length > 0) {
+    if (wasFirst) {
+      $.clock.after(0, () => void tellAsk($))
+    }
+  } else if (isOpenToAsk) {
+    isOpenToAsk = false
+    await standBy($)
+  }
+}
+
+const isByVoice = (now: Duck): boolean =>
+  now.ears !== 'off' && (now.isListening || now.ears === 'standby')
+
+/** The part of a tool's input that says what it will do. */
+const deedOf = (input: unknown): string => {
+  const one = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
+  const deed = [one.command, one.file_path, one.url, one.query, one.description].find(
+    part => typeof part === 'string' && part !== '',
+  )
+  const text = speakable(String(deed ?? ''))
+
+  return text.length > TOLD_LENGTH
+    ? `${text.slice(0, TOLD_LENGTH)}, ${linesIn(language).goesOnScreen}`
+    : text
+}
+
+/**
+ * Asks aloud for a permission, with its dialog on screen all the while. A hook
+ * has seconds of its own, and a person may need minutes: reading from a process
+ * that stays quiet until they answer is a wait the engine does not count.
+ */
+const askPermission = async (
+  $: EngineInterface,
+  tool: string,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<'allow' | 'deny' | undefined> => {
+  const lines = linesIn(language)
+  const { token } = await $.process.open({ argv: ['cat'] })
+  let decision: 'allow' | 'deny' | undefined
+  const end = () => void $.process.send({ token, text: '.\n' }).catch(() => undefined)
+  const ask: Ask = {
+    told: () => `${lines.mayI(tool, deedOf(input))} ${lines.howToAllow}`,
+    take: text => {
+      const said = permissionIn(text)
+
+      if (said === undefined) return undefined
+      if (said === 'unsure') return lines.howToAllow
+
+      decision = said
+      end()
+
+      return said === 'allow' ? lines.allowed : lines.denied
+    },
+  }
+  signal.addEventListener('abort', end)
+  permissions.set(ask, { tool, input, end })
+  await awaitAsk($, ask, $.process.read({ token }))
+  permissions.delete(ask)
+  void $.process.close({ token }).catch(() => undefined)
+
+  return decision
+}
+
+const permissions = new Map<Ask, { tool: string; input: unknown; end: () => void }>()
+
+/** Forgets the permissions answered on screen: all, or those of one call. */
+const dropPermissions = (tool?: string, input?: unknown) => {
+  for (const one of permissions.values()) {
+    if (
+      tool === undefined ||
+      (one.tool === tool && JSON.stringify(one.input) === JSON.stringify(input))
+    ) {
+      one.end()
+    }
+  }
+}
+
+/** Asks aloud what Claude asks on screen, one question after another. */
+const askQuestions = async (
+  $: EngineInterface,
+  questions: readonly Question[],
+  isOver: Promise<unknown>,
+): Promise<Record<string, string> | undefined> => {
+  const lines = linesIn(language)
+  const answers: Record<string, string> = {}
+
+  for (const asked of questions) {
+    let isAnswered = false
+    let finish = () => {}
+    const done = new Promise<void>(resolve => (finish = resolve))
+    const options = (asked.options ?? []).map((one, i) => `${i + 1}, ${one.label}.`).join(' ')
+    await awaitAsk(
+      $,
+      {
+        told: () => `${asked.question} ${options} ${lines.howToChoose}`,
+        take: text => {
+          const answer = choiceIn(text, asked)
+
+          if (answer === undefined) return undefined
+          answers[asked.question] = answer
+          isAnswered = true
+          finish()
+
+          return lines.chosen(answer)
+        },
+      },
+      Promise.race([done, isOver]),
+    )
+
+    if (!isAnswered) {
+      return undefined
+    }
+  }
+
+  return answers
 }
 
 /** Adds words to what is not sent yet, or fixes those already there. */
@@ -996,9 +1264,9 @@ const answered = async ($: EngineInterface) => {
 const trouble = async ($: EngineInterface, message: string) => {
   if (message === 'not-installed') {
     isHelperMissing = true
-    const { isListening, isSpeaking } = await read($, duck)
+    const { ears, isListening, isSpeaking } = await read($, duck)
 
-    if (isListening) {
+    if (isListening || ears === 'standby') {
       await set($, { ears: 'off', problem: NOT_INSTALLED })
     }
 
@@ -1107,7 +1375,10 @@ const say = async (
 const listen = async ($: EngineInterface, greets = false) => {
   await set($, { isListening: true, problem: '' })
 
-  if ((await read($, duck)).ears !== 'off') {
+  const { ears } = await read($, duck)
+  mayListenAlone = true
+
+  if (ears !== 'off' && ears !== 'standby') {
     return
   }
 
@@ -1120,10 +1391,14 @@ const listen = async ($: EngineInterface, greets = false) => {
   }
 }
 
-const deafen = async ($: EngineInterface) => {
+const deafen = async ($: EngineInterface, isResting = false) => {
   isGreetingDue = false
+  isOpenToAsk = false
+  mayListenAlone = isResting
 
-  if (helper !== undefined) {
+  if (isResting) {
+    await tell($, { type: 'standby' })
+  } else if (helper !== undefined) {
     await tell($, { type: 'listen', on: false })
   }
 
@@ -1132,7 +1407,7 @@ const deafen = async ($: EngineInterface) => {
   const { draft } = await read($, duck)
   await set($, {
     isListening: false,
-    ears: 'off',
+    ears: isResting ? 'standby' : 'off',
     aim: 'branch',
     isPairing: false,
     sent: '',
@@ -1154,10 +1429,10 @@ const forget = () => {
   asking.abort()
 }
 
-const stop = async ($: EngineInterface) => {
+const stop = async ($: EngineInterface, isResting = false) => {
   forget()
   await hush($)
-  await deafen($)
+  await deafen($, isResting)
   await set($, { isThinking: false })
 }
 
@@ -1179,7 +1454,7 @@ const lightModel = async ($: EngineInterface): Promise<string> =>
 
 /** In a side talk, even one that has not begun. */
 const isAside = (now: Duck): boolean =>
-  now.branch.length > 0 || (now.isPairing && now.aim === 'branch')
+  now.isPairing ? now.aim === 'branch' : now.branch.length > 0
 
 const oneOf = async ($: EngineInterface, lines: readonly string[]): Promise<string> =>
   lines[(await $.clock.now()) % lines.length] ?? ''
@@ -1454,9 +1729,13 @@ const clearBox = async ($: EngineInterface, sent: string) => {
 }
 
 /** Stops, with a last word when that ends a talk. */
-const leave = async ($: EngineInterface, last: 'bye' | 'quiet' = 'bye') => {
+const leave = async (
+  $: EngineInterface,
+  last: 'bye' | 'quiet' = 'bye',
+  isResting = false,
+) => {
   const { isListening } = await read($, duck)
-  await stop($)
+  await stop($, isResting)
 
   if (isListening) {
     await say($, await oneOf($, manners[last]))
@@ -1464,8 +1743,8 @@ const leave = async ($: EngineInterface, last: 'bye' | 'quiet' = 'bye') => {
   }
 }
 
-const back = async ($: EngineInterface) => {
-  await stop($)
+const back = async ($: EngineInterface, isResting = false) => {
+  await stop($, isResting)
   await set($, {
     branch: [],
     sent: '',
@@ -1626,7 +1905,7 @@ export const register: Register = (on, options) => {
       ears: 'off',
       chats: null,
       waiting: [],
-      problem: before.isListening ? RELOADED : '',
+      problem: before.isListening && !settings.isHandsFree ? RELOADED : '',
     })
     await update($, live, () => '')
     await release($)
@@ -1634,6 +1913,8 @@ export const register: Register = (on, options) => {
     if (before.draft !== '') {
       await $.prompt.fill({ text: before.draft, mode: 'append' })
     }
+
+    mayListenAlone = e.isInteractive
 
     if (e.isInteractive) {
       void open($)
@@ -1821,16 +2102,20 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    if ((await set($, { isAsking: true })).isPairing) {
-      const lines = linesIn(language)
-      const asked = e.questions
-        .map(one => `${one.question} ${one.options.map(o => o.label).join(`, ${lines.or} `)}.`)
-        .join(' ')
-      $.clock.after(0, () => void say($, `${lines.choose} ${asked}`))
-    }
-
     try {
-      return await next(e)
+      if (!isByVoice(await set($, { isAsking: true }))) {
+        return await next(e)
+      }
+
+      // On screen all the while: whichever comes first answers.
+      const onScreen = next(e)
+      const aloud = askQuestions($, e.questions, onScreen).then(answers =>
+        answers === undefined
+          ? onScreen
+          : ({ result: { questions: e.questions, answers } } as Awaited<typeof onScreen>),
+      )
+
+      return await Promise.race([onScreen, aloud])
     } finally {
       await set($, { isAsking: false })
     }
@@ -1841,13 +2126,16 @@ export const register: Register = (on, options) => {
 
     // Only what still reaches the person: a hook may have decided already.
     if (answer.decision === undefined && e.tool_name !== 'AskUserQuestion') {
-      const { isPairing } = await set($, { isAsking: true })
-
-      if (isPairing) {
-        $.clock.after(
-          0,
+      if (isByVoice(await set($, { isAsking: true }))) {
+        const said = await askPermission($, e.tool_name, e.tool_input, next.signal).catch(
           () => void say($, linesIn(language).permission(e.tool_name)),
         )
+
+        if (said !== undefined) {
+          await set($, { isAsking: asks.length > 0 })
+
+          return { ...answer, decision: { behavior: said } }
+        }
       }
     }
 
@@ -1856,11 +2144,13 @@ export const register: Register = (on, options) => {
 
   // However a tool ends, the question about it is over.
   on('classic.PostToolUse', async ($, e, next) => {
+    dropPermissions(e.tool_name, e.tool_input)
     await answered($)
 
     return next(e)
   })
   on('classic.PostToolUseFailure', async ($, e, next) => {
+    dropPermissions(e.tool_name, e.tool_input)
     await answered($)
 
     return next(e)
@@ -1871,6 +2161,7 @@ export const register: Register = (on, options) => {
 
     if (e.agentId === undefined) {
       turn = undefined
+      dropPermissions()
       await answered($)
       await busy($, false)
 
@@ -1880,7 +2171,12 @@ export const register: Register = (on, options) => {
     }
 
     if (e.agentId === undefined && e.reason === 'answer' && e.answer !== '') {
-      const { isOpen, aim, isPairing } = await set($, { report: e.answer })
+      const { isOpen, aim, isPairing } = await update($, duck, old => ({
+        ...old,
+        report: e.answer,
+        // Something asked in passing gives way to what Claude says.
+        branch: old.isPairing && old.aim === 'task' ? [] : old.branch,
+      }))
 
       if (isOpen && e.answer.length >= LONG_REPLY) {
         $.clock.after(0, () => void summarize($))
@@ -1914,7 +2210,7 @@ export const register: Register = (on, options) => {
           <Text dimColor>What you {now.isListening ? 'say or type' : 'type'} goes to: {status.goesTo}</Text>
         </Box>
         <Box gap={2}>
-          {settings.isAnimated && now.ears !== 'off' && now.ears !== 'loading' && (
+          {settings.isAnimated && now.isListening && now.ears !== 'off' && now.ears !== 'loading' && (
             <Box mono flexDirection="column">
               {drawWaves(await read($, wave)).map(line => (
                 <Text color="success">{line}</Text>
@@ -1938,7 +2234,7 @@ export const register: Register = (on, options) => {
             <Text dimColor={mood === 'idle' || mood === 'asleep'}>
               {MOOD_TEXT[mood]}
             </Text>
-            {now.ears !== 'off' && now.sound && (
+            {now.isListening && now.ears !== 'off' && now.sound && (
               <Text dimColor>
                 {now.sound.isVoice ? 'voice' : 'ignored'} {now.sound.level} dB
                 {' '}(min. {settings.minLevel})

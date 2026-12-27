@@ -1,7 +1,7 @@
 export type Exchange = { question: string; answer: string }
 
-/** What the microphone is doing. */
-export type Ears = 'off' | 'loading' | 'on' | 'hearing'
+/** What the microphone is doing. On standby it only waits to be called. */
+export type Ears = 'off' | 'loading' | 'on' | 'hearing' | 'standby'
 
 /** Where the person's words go: a side branch, or the task itself. */
 export type Aim = 'branch' | 'task'

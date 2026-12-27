@@ -12,9 +12,17 @@ export type Lines = {
   goAhead: string
   stopped: string
   nothingRunning: string
-  choose: string
-  or: string
   permission: (tool: string) => string
+  /** The same when it can be answered aloud: `what` is what the tool will do. */
+  mayI: (tool: string, what: string) => string
+  howToAllow: string
+  howToChoose: string
+  allowed: string
+  denied: string
+  chosen: (answer: string) => string
+  goesOnScreen: string
+  /** On resting, how to call it back. */
+  resting: (name: string) => string
   goingTo: (chat: string) => string
   alike: (count: number) => string
   noChats: string
@@ -44,9 +52,15 @@ export const ENGLISH: Lines = {
   goAhead: 'Go ahead.',
   stopped: 'Done, I stopped it.',
   nothingRunning: 'Nothing is running.',
-  choose: 'I need you to choose on screen.',
-  or: 'or',
   permission: tool => `I need your permission on screen to use ${tool}.`,
+  mayI: (tool, what) => `Claude asks for permission to use ${tool}${what === '' ? '' : `: ${what}`}.`,
+  howToAllow: 'Say "yes, allow it", or "no".',
+  howToChoose: 'Say the number or the name, or "my answer is" and your own words.',
+  allowed: 'Allowed, this once.',
+  denied: 'Okay, I said no.',
+  chosen: answer => `Okay: ${answer}.`,
+  goesOnScreen: 'and it goes on, on screen',
+  resting: name => `I will rest. Say "hello ${name}" to call me.`,
   goingTo: chat => `Going to ${chat}.`,
   alike: count => `${count} chats look alike. Choose in the pane.`,
   noChats: 'I found no other open chats.',
@@ -75,9 +89,15 @@ const SPANISH: Lines = {
   goAhead: 'Contame.',
   stopped: 'Listo, paré.',
   nothingRunning: 'No hay nada en marcha.',
-  choose: 'Necesito que elijas en pantalla.',
-  or: 'o',
   permission: tool => `Necesito tu permiso en pantalla para usar ${tool}.`,
+  mayI: (tool, what) => `Claude pide permiso para usar ${tool}${what === '' ? '' : `: ${what}`}.`,
+  howToAllow: 'Decí "sí, permitilo", o "no".',
+  howToChoose: 'Decí el número o el nombre, o "mi respuesta es" y tus palabras.',
+  allowed: 'Permitido, solo esta vez.',
+  denied: 'Listo, dije que no.',
+  chosen: answer => `Va: ${answer}.`,
+  goesOnScreen: 'y sigue en pantalla',
+  resting: name => `Me quedo descansando. Decí "hola ${name}" para llamarme.`,
   goingTo: chat => `Vamos con ${chat}.`,
   alike: count => `Hay ${count} parecidos. Elige en el panel.`,
   noChats: 'No encontré otros chats abiertos.',

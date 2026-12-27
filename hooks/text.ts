@@ -90,6 +90,7 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['do', /ha\w{1,4}moslo|hagamos eso|hacelo|hazlo|implementalo|(llevalo|pasalo|lleva eso|pasa eso) a la tarea/],
   ['do', new RegExp(`${HAND}( todo)? lo que (hablamos|conversamos|charlamos)( \\w+){0,4}`)],
   ['do', new RegExp(`${HAND}( todo| eso| esto)* (a la tarea|a la sesion|a claude|al chat principal)`)],
+  ['do', /(mete|agrega|pone|suma)(lo|selo)( todo)? (a|en) la tarea|(pasa|pasale|lleva|manda|mandale)( toda)? (la|esta) (conversacion|charla)( a claude| a la tarea)?/],
   ['mute', /mute( yourself)?|go (mute|silent)|(answer|reply) (only )?in writing|turn (off (the|your) voice|(the|your) voice off)/],
   ['unmute', /unmute( yourself)?|turn (on (the|your) voice|(the|your) voice (back )?on)|(speak|talk) again|you can (speak|talk) again/],
   ['back', new RegExp(`(lets )?(go |get )?back to ${TASK}`)],
@@ -115,8 +116,8 @@ const TASK_PLACE = /\b(a|en|con) la conversacion(?: actual| principal)?\b/g
 const IT = '(?:l[oa]s?|sel[oa])'
 const THERE = '(?:a|en|con) (?:la )?(?:tarea|sesion|chat principal|claude)'
 const HANDED = [
-  new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada)${IT} (?:\\w+ ){0,3}${THERE}\\b`),
-  new RegExp(`\\b(?:podes|puedes|podrias|quiero|vamos a) (?:llevar|pasar|mandar|enviar)(?:${IT}|(?: \\w+){1,5}) ${THERE}\\b`),
+  new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada|mete|agrega)${IT} (?:\\w+ ){0,3}${THERE}\\b`),
+  new RegExp(`\\b(?:podes|puedes|podrias|quiero|vamos a) (?:llevar|pasar|mandar|enviar|meter|agregar)(?:${IT}|(?: \\w+){1,5}) ${THERE}\\b`),
   /\b(?:take|bring|move|hand|send) (?:it|this|that|all this|all of this|what we (?:discussed|talked about)) (?:over )?to (?:the |our )?(?:(?:current|main) )?(?:conversation|task|chat)\b/,
 ]
 const NOT_YET =
@@ -136,6 +137,12 @@ export const isHandover = (text: string): boolean => {
     !NOT_YET.test(said)
   )
 }
+
+const ASIDE =
+  /^\W*(?:(?:bueno|ok|okay|y|and|oh|ah|eh|espera|wait|hey|duckie)\W+)*(?:por cierto|a prop[oó]sito|by the way|btw|(?:una |a )?(?:pregunta|duda|consulta|nota) (?:aparte|al margen|r[aá]pida)|(?:a )?(?:quick |side )question|on the side|esto es aparte)\b[\s,.:;]*(?:que\b\s*)?(.+)$/is
+
+/** What is asked in passing, "by the way, what is a mock?", for the duck alone. */
+export const asideIn = (text: string): string | undefined => ASIDE.exec(text)?.[1]?.trim()
 
 export const spokenOrder = (text: string): Order | undefined => {
   const said = plain(text).replace(TASK_PLACE, '$1 la tarea')

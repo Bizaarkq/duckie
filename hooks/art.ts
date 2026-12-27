@@ -21,6 +21,7 @@ export const moodOf = (now: Duck): Mood => {
   if (now.isThinking) return 'thinking'
   if (now.problem !== '') return 'trouble'
   if (now.isWorking) return 'working'
+  if (now.ears === 'standby') return 'asleep'
   if (now.ears !== 'off') return 'listening'
 
   return now.isMuted ? 'asleep' : 'idle'

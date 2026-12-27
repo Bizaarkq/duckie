@@ -130,7 +130,8 @@ Then the pane tells you where they are:
 | --- | --- | --- |
 | "let's work together" | "trabajemos juntos" | Your words go to the task from now on |
 | "I have a question" | "tengo una duda" | Opens a side talk |
-| "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. It may be part of a longer sentence. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
+| "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "metelo a la conversación", "pasá la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. It may be part of a longer sentence. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
+| "by the way, what is a mock?", "side question: …" | "por cierto, ¿qué es un mock?", "una pregunta aparte: …" | While working together: the duck answers that one thing aside, and your next words go to the task as before |
 | "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "send it", "forget it" | "mandalo", "olvidalo" | While working together: sends what you have said, or throws it away |
 | "wait for me", "let me think" | "esperame", "dejame pensar" | Gives you three times the pause before your words go |
@@ -142,6 +143,20 @@ Then the pane tells you where they are:
 | "show me my chats" | "mostrame los chats" | Lists your other chats |
 
 Both work whatever your language is. Single words often transcribe wrong: prefer the phrases. In a side talk you can also type them.
+
+## Without touching the keyboard
+
+Turn on "Hands free" in `/config` once, and from then on your voice is enough:
+
+- **The microphone comes back by itself.** It opens with the session and, instead of closing after 3 minutes or when you say "bye", it rests: `◐ RESTING`. Say "hello Duckie" ("hola Duckie") to go on. You can ask in the same breath: "hello Duckie, what is a mock?". The "Close the microphone" option does close it.
+- **Permissions are answered aloud.** The duck tells you which tool Claude wants to use and on what. Say "yes, allow it" ("sí, permitilo") or "no". A "yes" alone does not allow anything, since it may be meant for someone else. It allows that one time only.
+- **So are Claude's questions.** Say the number, the name of the option, or "my answer is" ("mi respuesta es") and your own words.
+
+"Repeat that" ("repetilo") tells it again. The dialog stays on screen all the while, so the keyboard works too. Permissions and questions are answered aloud whenever the microphone is open, hands free or not.
+
+While it rests, Duckie transcribes the start of what it hears to know if you called it, on your computer. The rest is dropped: it is not shown, kept or sent. Your system shows the microphone in use all that time. With several sessions open, one of them has it.
+
+Starting the terminal and Claude Code by voice is up to your operating system.
 
 ## What it is up to
 
@@ -261,8 +276,9 @@ Working together costs what typing the same messages would, plus the summaries. 
 
 ## Privacy and safety
 
-- The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech, saying so.
+- The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech, saying so. With "Hands free" on, which is off unless you choose it, it opens with the session and rests instead of closing.
 - Audio is never stored and never leaves your machine. The transcribed text goes to Claude, and that includes other people talking nearby.
+- A permission can be allowed by any voice the microphone hears saying the whole phrase, not only yours. Mind that with others around.
 - While working together, the task acts on what it hears under your session's permission mode. Avoid bypass mode for anything delicate.
 - Side talks have no tools: the duck answers from the conversation and reads no files.
 

@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -41,6 +41,12 @@
       "title": "Voice",
       "description": "Such as kokoro-dora or supertonic-f5; /duckie voice lists them, and /duckie setup downloads the one written here. Empty uses one you already have for your language, or downloads its lightest.",
       "default": ""
+    },
+    "handsFree": {
+      "type": "boolean",
+      "title": "Hands free",
+      "description": "For talking without ever touching the keyboard. The microphone opens with the session and, instead of closing, rests until you say hello and the duck's name. Resting, it transcribes on your computer what it hears to know if you called, and drops the rest.",
+      "default": false
     },
     "phrases": {
       "type": "string",

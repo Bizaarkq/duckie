@@ -23,6 +23,8 @@ export const optionsOf = (now: Duck, hasVoice: boolean): Option[] => {
   const isInTalk = now.branch.length > 0
   const all: (Option | false)[] = [
     (now.isListening || now.isSpeaking) && { key: 'stop', letter: 's', label: 'Stop' },
+    now.ears === 'standby' &&
+      !now.isSpeaking && { key: 'stop', letter: 's', label: 'Close the microphone' },
     now.draft !== '' && { key: 'send', letter: 'e', label: 'Send now' },
     now.draft !== '' && { key: 'edit', letter: 'f', label: 'Fix it by hand' },
     now.draft !== '' && { key: 'shorten', letter: 'l', label: 'Remove the last sentence' },
