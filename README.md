@@ -135,6 +135,50 @@ Piper answers soonest. Supertonic and Kokoro say English technical words more cl
 
 ## Several sessions
 
+```mermaid
+flowchart TD
+  You(["🧑 You"])
+
+  You <-->|"talk with one at a time"| B
+
+  subgraph Flock["The flock: one duck per chat, each knows only its own"]
+    direction LR
+    A["🦆 <b>shop</b><br/>finished, waits to speak"]
+    B["🦆 <b>billing</b><br/>has the microphone"]
+    C["🦆 <b>blog</b><br/>needs your permission"]
+  end
+
+  A --> Mouth
+  B --> Mouth
+  C --> Mouth
+  B --> Mic
+
+  Mouth["🔊 <b>One voice</b><br/>they speak in turns"]
+  Mic["🎙️ <b>One microphone</b><br/>opening it in a chat closes it in the other"]
+
+  classDef duck fill:#fff3bf,stroke:#b08800,color:#3d2f00
+  classDef live fill:#d3f5dd,stroke:#1a7f37,color:#0b3d1a
+  classDef turn fill:#dbeafe,stroke:#1d5fbf,color:#0b2a5b
+  class A,C duck
+  class B live
+  class Mouth,Mic turn
+```
+
+And this is how you move from one to another:
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant B as 🦆 billing
+  participant C as 🦆 blog
+  C-->>B: "blog" te necesita
+  You->>B: vamos con Duckie blog
+  B->>C: hands over the microphone
+  Note over C: its chat opens in a new tab
+  C->>You: Aquí estoy, en blog.
+```
+
+
 Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "Soy Duckie, de my-project", when another one spoke last. Talking over any of them hushes it.
 
 When another chat waits for you, the pane shows a button such as `"Billing report" te necesita` within ten seconds, and pressing it goes there. The ✕ beside it hides the call in every session until that chat stops waiting and waits again.
