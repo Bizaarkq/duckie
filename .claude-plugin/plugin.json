@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -53,6 +53,12 @@
       "default": -45,
       "min": -90,
       "max": -10
+    },
+    "animation": {
+      "type": "boolean",
+      "title": "Animate the duck",
+      "description": "Turn off for a still duck. Its poses still change.",
+      "default": true
     }
   },
   "license": "MIT",

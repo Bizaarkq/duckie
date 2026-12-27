@@ -26,6 +26,10 @@ export type Duck = {
   sound: { level: number; isVoice: boolean } | null
   isThinking: boolean
   isSpeaking: boolean
+  /** What is being told, when it is a summary. */
+  telling: 'summary' | 'cheer' | null
+  /** A permission or a question waits for the person on screen. */
+  isAsking: boolean
   isMuted: boolean
   isOpen: boolean
   /** A summary arrived while the person was in a branch. */
@@ -35,6 +39,6 @@ export type Duck = {
 
 declare module 'claude-code' {
   interface PluginState {
-    duckie: { duck: Shaped<Duck> }
+    duckie: { duck: Shaped<Duck>; tick: number }
   }
 }

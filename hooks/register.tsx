@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import type { Duck } from '../types'
+import { drawDuck, isAnimated, isMoving, moodOf } from './art'
+import type { Mood } from './art'
 import {
   branchPrompt,
   DICTATED,
@@ -38,6 +40,8 @@ const START: Duck = {
   sound: null,
   isThinking: false,
   isSpeaking: false,
+  telling: null,
+  isAsking: false,
   isMuted: false,
   isOpen: false,
   hasNews: false,
@@ -45,8 +49,13 @@ const START: Duck = {
 }
 
 const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
-  shape: 'duck-4',
+  shape: 'duck-5',
 })
+
+// Apart from the duck, so a frame of animation never races a real change.
+const tick = atom({ plugin: 'duckie', key: 'tick' } as const, 0)
+const FRAME_MS = 350
+const UNSPOKEN_MS = 6000
 
 // The first names of the commands. Unknown words are questions, so without this
 // an old habit would open the microphone.
@@ -58,7 +67,19 @@ const FORMER: Readonly<Record<string, string>> = {
   parar: 'stop',
 }
 
-const ART = ['    __', '  <(o )___', '   ( ._> /', "    `---'"]
+const MOOD_TEXT: Record<Mood, string> = {
+  idle: 'cuac',
+  asleep: 'zzz',
+  listening: 'Te escucho',
+  hearing: 'Te oigo…',
+  speaking: 'Hablando',
+  thinking: 'Pensando…',
+  working: 'Trabajando…',
+  asking: 'Te necesito en pantalla',
+  summary: 'Te cuento',
+  cheer: '¡SIUUU!',
+  trouble: 'Ups',
+}
 
 const short = (text: string, room: number): string =>
   text.length > room ? `${text.slice(0, room - 1)}…` : text
@@ -71,6 +92,7 @@ type Settings = {
   rate: number
   pause: number
   minLevel: number
+  isAnimated: boolean
 }
 
 const settingsFrom = (options: PluginOptions): Settings => ({
@@ -81,6 +103,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   rate: Math.round(Number(options.rate) || 0),
   pause: Number(options.pause) || 1,
   minLevel: Number(options.minLevel) || -45,
+  isAnimated: options.animation !== false,
 })
 
 // Set by `register`, which runs again whenever a setting changes.
@@ -105,8 +128,38 @@ let isInstalling = false
 let isRobotSpeaking = false
 let lastSaid = ''
 
-const set = ($: EngineInterface, change: Partial<Duck>) =>
-  update($, duck, now => ({ ...now, ...change }))
+let frames: { cancel: () => void } | undefined
+let frame = 0
+
+const set = async ($: EngineInterface, change: Partial<Duck>) => {
+  const now = await update($, duck, old => ({ ...old, ...change }))
+
+  if (settings.isAnimated && now.isOpen && isAnimated(moodOf(now))) {
+    frames ??= $.clock.every(FRAME_MS, () => void animate($))
+  }
+
+  return now
+}
+
+/** One step; the timer ends with the last mood that moves. */
+const animate = async ($: EngineInterface) => {
+  const now = await read($, duck)
+  const mood = moodOf(now)
+
+  if (!now.isOpen || !isAnimated(mood)) {
+    frames?.cancel()
+    frames = undefined
+
+    return
+  }
+
+  frame += 1
+
+  // A frame like the one before it is not worth drawing.
+  if (isMoving(mood, frame - 1)) {
+    await update($, tick, () => frame)
+  }
+}
 
 const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
   if (helper !== undefined || isHelperMissing) {
@@ -217,7 +270,7 @@ const obey = async ($: EngineInterface, news: News) => {
     await set($, { ears: 'on' })
     await follow($, text)
   } else if (news.type === 'spoken' && news.id === utterance) {
-    await set($, { isSpeaking: false })
+    await set($, { isSpeaking: false, telling: null })
   } else if (news.type === 'idle') {
     await deafen($)
   } else if (news.type === 'error') {
@@ -389,6 +442,12 @@ const busy = async ($: EngineInterface, on: boolean) => {
   }
 }
 
+const answered = async ($: EngineInterface) => {
+  if ((await read($, duck)).isAsking) {
+    await set($, { isAsking: false })
+  }
+}
+
 const trouble = async ($: EngineInterface, message: string) => {
   if (message === 'not-installed') {
     isHelperMissing = true
@@ -420,7 +479,7 @@ const hush = async ($: EngineInterface) => {
     await tell($, { type: 'hush' })
   }
 
-  await set($, { isSpeaking: false })
+  await set($, { isSpeaking: false, telling: null })
 }
 
 /** The system's own voice, for a machine without the natural one. */
@@ -438,6 +497,7 @@ const robotSay = async ($: EngineInterface, text: string) => {
     isRobotSpeaking = false
     await set($, {
       isSpeaking: false,
+      telling: null,
       ...(spoken?.exitCode === 0 ? {} : { problem: 'No pude hablar.' }),
     })
   }
@@ -474,10 +534,26 @@ const speak = async (
   }
 }
 
-const say = async ($: EngineInterface, text: string) => {
+const say = async (
+  $: EngineInterface,
+  text: string,
+  telling: Duck['telling'] = null,
+) => {
   await hush($)
   lastSaid = ''
-  await speak($, utterance, text, true)
+  const mine = utterance
+  const { isMuted } = await set($, { telling })
+
+  // With no voice to end it, the pose lasts long enough to be noticed.
+  if (telling !== null && (isMuted || !settings.hasVoice)) {
+    $.clock.after(UNSPOKEN_MS, () => {
+      if (mine === utterance) {
+        void set($, { telling: null })
+      }
+    })
+  }
+
+  await speak($, mine, text, true)
 }
 
 const listen = async ($: EngineInterface) => {
@@ -561,8 +637,13 @@ const summarize = async ($: EngineInterface) => {
 
   // A person in the middle of a branch is not talked over.
   if (!isAside(now)) {
-    const cheer = settings.limit === MAX_POINTS ? '¡Siuuu! ' : ''
-    await say($, cheer + points.map((p, i) => `${i + 1}. ${p}`).join(' '))
+    const isSiuuu = settings.limit === MAX_POINTS
+    await say(
+      $,
+      (isSiuuu ? '¡Siuuu! ' : '') +
+        points.map((p, i) => `${i + 1}. ${p}`).join(' '),
+      isSiuuu ? 'cheer' : 'summary',
+    )
   }
 }
 
@@ -715,6 +796,8 @@ export const register: Register = (on, options) => {
     await set($, {
       isThinking: false,
       isSpeaking: false,
+      telling: null,
+      isAsking: false,
       isListening: false,
       aim: 'branch',
       isPairing: false,
@@ -861,12 +944,50 @@ export const register: Register = (on, options) => {
 
   // A question on screen would leave someone who is only listening waiting.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    if (e.agentId === undefined && (await read($, duck)).isPairing) {
+    if (e.agentId !== undefined) {
+      return next(e)
+    }
+
+    if ((await set($, { isAsking: true })).isPairing) {
       const asked = e.questions
         .map(one => `${one.question} ${one.options.map(o => o.label).join(', o ')}.`)
         .join(' ')
       $.clock.after(0, () => void say($, `Necesito que elijas en pantalla. ${asked}`))
     }
+
+    try {
+      return await next(e)
+    } finally {
+      await set($, { isAsking: false })
+    }
+  })
+
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const answer = await next(e)
+
+    // Only what still reaches the person: a hook may have decided already.
+    if (answer.decision === undefined && e.tool_name !== 'AskUserQuestion') {
+      const { isPairing } = await set($, { isAsking: true })
+
+      if (isPairing) {
+        $.clock.after(
+          0,
+          () => void say($, `Necesito tu permiso en pantalla para usar ${e.tool_name}.`),
+        )
+      }
+    }
+
+    return answer
+  })
+
+  // However a tool ends, the question about it is over.
+  on('classic.PostToolUse', async ($, e, next) => {
+    await answered($)
+
+    return next(e)
+  })
+  on('classic.PostToolUseFailure', async ($, e, next) => {
+    await answered($)
 
     return next(e)
   })
@@ -876,6 +997,7 @@ export const register: Register = (on, options) => {
 
     if (e.agentId === undefined) {
       turn = undefined
+      await answered($)
       await busy($, false)
     }
 
@@ -899,32 +1021,28 @@ export const register: Register = (on, options) => {
     const now = await read($, duck)
     const last = now.branch.at(-1)
     const trail = ['Tarea', ...now.branch.map(one => short(one.question, 18))]
-    const mood =
-      now.ears === 'hearing'
-        ? 'Te oigo…'
-        : now.isSpeaking
-          ? 'Hablando'
-          : now.isThinking
-            ? 'Pensando…'
-            : now.isPairing && now.isWorking
-              ? 'Trabajando…'
-            : now.ears === 'loading'
-              ? 'Preparando el micrófono…'
-              : now.isListening
-                ? 'Te escucho'
-                : 'cuac'
+    const mood = moodOf(now)
 
     return (
       <Box flexDirection="column" gap={1}>
         <Box gap={2}>
           <Box mono flexDirection="column">
-            {ART.map(line => (
-              <Text color="warning">{line}</Text>
-            ))}
+            {drawDuck(mood, settings.isAnimated ? await read($, tick) : 0).map(
+              line => (
+                <Text color="warning">
+                  <Text color={mood === 'asking' ? 'error' : 'success'}>
+                    {line.slice(0, 2)}
+                  </Text>
+                  {line.slice(2)}
+                </Text>
+              ),
+            )}
           </Box>
           <Box flexDirection="column">
             <Text bold>{name}</Text>
-            <Text dimColor={!now.isListening}>{mood}</Text>
+            <Text dimColor={mood === 'idle' || mood === 'asleep'}>
+              {MOOD_TEXT[mood]}
+            </Text>
             {(now.ears === 'on' || now.ears === 'hearing') && (
               <Text color="error">● micrófono abierto</Text>
             )}

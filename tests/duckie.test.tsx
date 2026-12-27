@@ -3,6 +3,8 @@ import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
+import { drawDuck, isAnimated, moodOf } from '../hooks/art'
+import type { Mood } from '../hooks/art'
 import {
   parsePoints,
   pointLimit,
@@ -448,4 +450,59 @@ test('a voice name that is not one never reaches the installer', async ($, on) =
   await $.command.run({ ...COMMAND, args: 'voice ../../etc' })
   await clock.advance(1)
   expect(runs).toBe(0)
+})
+
+test('every pose keeps its five rows, so the pane never jumps', () => {
+  const moods: Mood[] = [
+    'idle', 'asleep', 'listening', 'hearing', 'speaking', 'thinking',
+    'working', 'asking', 'summary', 'cheer', 'trouble',
+  ]
+
+  for (const mood of moods) {
+    for (let tick = 0; tick < 12; tick += 1) {
+      expect(drawDuck(mood, tick).length).toBe(5)
+      expect(Math.max(...drawDuck(mood, tick).map(row => row.length)) <= 12).toBe(true)
+    }
+  }
+
+  expect(isAnimated('idle')).toBe(false)
+  expect(drawDuck('speaking', 0).join()).not.toBe(drawDuck('speaking', 1).join())
+})
+
+test('a waiting question outranks everything else', () => {
+  const busy = { isAsking: true, isSpeaking: true, isThinking: true } as Parameters<typeof moodOf>[0]
+  expect(moodOf(busy)).toBe('asking')
+})
+
+test('the tail wags while a permission waits, then stops', async ($, on) => {
+  const { clock } = engine(on, 'x', true)
+  on('classic.PermissionRequest', () => ({}))
+  on('classic.PostToolUse', () => ({}))
+  await $.session.start(START)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  const ask = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }
+  await $.classic.PermissionRequest(ask as never)
+  expect(await ui.find({ type: 'Text', text: /Te necesito en pantalla/ })).toBeDefined()
+  await clock.advance(350)
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: /___\// })).toBeDefined()
+
+  await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', tool_name: 'Bash' } as never)
+  expect(await ui.find({ type: 'Text', text: /^cuac$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the top hat stays on while a summary is told', async ($, on) => {
+  const { clock, hear } = engine(on, '- Listo', true)
+  await $.session.start(START)
+  await $.turn.complete(finished(LONG))
+  await clock.advance(1)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /_\|__\|_/ })).toBeDefined()
+
+  await hear({ type: 'spoken', id: 1 })
+  expect(await ui.find({ type: 'Text', text: /_\|__\|_/ })).toBeUndefined()
+  await ui.unmount()
 })

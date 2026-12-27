@@ -57,6 +57,18 @@ There is nothing to press: it answers when you pause. Talk over it to interrupt 
 
 Single words often transcribe wrong: prefer the phrases.
 
+## What it is up to
+
+```text
+    __                __                __                __
+ )<(O )___         Q<(o )___         T<(o )___         ?<(o )___/
+   ( ._> /           ( ._> /           ( ._> /           ( ._> |
+    `---'             `---'             `---'             `---'
+  hears you         looks into it     works (helmet on) needs you on screen
+```
+
+It opens its beak and flaps while it talks, puts on a top hat to tell you a summary, wags its tail when a permission or a question waits for you, and dozes off when muted. "Animate the duck" in `/config` keeps it still.
+
 ## Choose a voice
 
 There are more than 180 voices in over 40 languages. [Listen to them](https://rhasspy.github.io/piper-samples/), then tell the duck:
