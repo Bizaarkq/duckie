@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
 import { drawDuck, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
+import { isGoodbye, parseManners } from '../hooks/manners'
 import { findChats, parseChats, spokenChat } from '../hooks/chats'
 import {
   mayNeedAll,
@@ -329,7 +330,7 @@ test('stop closes the microphone and keeps the branch', async ($, on) => {
   await hear({ type: 'heard', text: '¿Qué es una firma?' })
   await clock.settle()
   await $.command.run({ ...COMMAND, args: 'stop' })
-  expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
+  expect(seen.told.at(-2)).toEqual({ type: 'listen', on: false })
 
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: /micrófono abierto/ })).toBeUndefined()
@@ -827,9 +828,9 @@ test('the duck greets once the microphone is open, and only then', async ($, on)
   await ui.unmount()
 })
 
-test('working together greets too, and closing first leaves it unsaid', async ($, on) => {
+test('working together greets too, but not when closed while opening', async ($, on) => {
   const { seen, clock, hear } = engine(on, 'x', true)
-  const said = () => seen.told.filter(one => one.type === 'say').length
+  const said = () => seen.told.filter(one => one.text === '¡Hola! Te escucho.').length
   await $.session.start(START)
   await $.command.run({ ...COMMAND, args: 'together' })
   await clock.settle()
@@ -843,5 +844,75 @@ test('working together greets too, and closing first leaves it unsaid', async ($
   await hear({ type: 'listening' })
   await clock.settle()
   expect(said()).toBe(1)
+  await ui.unmount()
+})
+
+test('a goodbye is told apart from a request for silence', () => {
+  expect(isGoodbye('Chau, Duckie.')).toBe(true)
+  expect(isGoodbye('Cerrá el micrófono.')).toBe(true)
+  expect(isGoodbye('¡Callate!')).toBe(false)
+  expect(isGoodbye('Pará.')).toBe(false)
+})
+
+test('only well-formed greetings and farewells are taken', () => {
+  expect(parseManners('HELLO: ¡Dale, te escucho!\n**BYE:** ¡Nos vemos!')).toEqual({
+    hello: ['¡Dale, te escucho!'],
+    bye: ['¡Nos vemos!'],
+  })
+  expect(parseManners('HELLO: Hola.')).toBeUndefined()
+  expect(parseManners(`HELLO: Hola.\nBYE: ${'x'.repeat(200)}`)).toBeUndefined()
+})
+
+test('it says goodbye after closing the microphone, if it was talking', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'stop' })
+  await clock.settle()
+  expect(seen.told).toEqual([])
+
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'listen' })
+  await hear({ type: 'listening' })
+  await clock.settle()
+  await ui.press({ key: 'stop' })
+  await clock.settle()
+  const [closed, bye] = seen.told.slice(-2)
+  expect(closed).toEqual({ type: 'listen', on: false })
+  expect(bye?.text).toBe('¡Hasta luego! Aquí estaré.')
+
+  await ui.press({ key: 'listen' })
+  await hear({ type: 'listening' })
+  await hear({ type: 'heard', text: '¡Callate!' })
+  await clock.settle()
+  expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
+  await ui.unmount()
+})
+
+test('the manners of the output style are written once and kept', async ($, on) => {
+  const lines = 'HELLO: ¡Dale, te escucho!\nBYE: ¡Nos vemos, loco!'
+  const { seen, clock, hear } = engine(on, lines, true)
+  on('settings.read', () => ({ value: { outputStyle: 'Pirate' } }))
+  on('env.get', () => ({ value: '/home/x' }))
+  on('fs.read', (_, e) => {
+    if (!e.path.endsWith('/output-styles/pirate.md')) throw new Error('none')
+
+    return { value: 'Talk like a pirate.' }
+  })
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+
+  for (let i = 0; i < 2; i += 1) {
+    await ui.press({ key: 'listen' })
+    await clock.settle()
+    await hear({ type: 'listening' })
+    await clock.settle()
+    await ui.press({ key: 'stop' })
+    await clock.settle()
+    expect(seen.told.at(-1)?.text).toBe('¡Nos vemos, loco!')
+  }
+
+  const asked = seen.forks.filter(prompt => /HELLO/.test(prompt))
+  expect(asked.length).toBe(1)
+  expect(asked[0]).toMatch(/Talk like a pirate/)
   await ui.unmount()
 })

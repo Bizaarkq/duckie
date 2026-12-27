@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -28,6 +28,18 @@
       "type": "string",
       "title": "Voice",
       "description": "Such as kokoro-dora or supertonic-f5; /duckie voice lists them, and /duckie setup downloads the one written here. Empty uses one you already have for your language, or downloads its lightest.",
+      "default": ""
+    },
+    "greeting": {
+      "type": "string",
+      "title": "Greeting",
+      "description": "What the duck says when its microphone opens. Empty lets it speak in the manner of Claude's output style.",
+      "default": ""
+    },
+    "farewell": {
+      "type": "string",
+      "title": "Farewell",
+      "description": "What the duck says when you close the talk. Empty lets it speak in the manner of Claude's output style.",
       "default": ""
     },
     "language": {
