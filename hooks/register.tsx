@@ -28,7 +28,7 @@ const SPEECH_LIMIT_MS = 300_000
 const NOT_INSTALLED =
   'Para conversar por voz, usa /duckie setup (descarga unos 600 MB).'
 const DEFAULT_VOICE = 'es_AR-daniela-high'
-const VOICE_NAME = /^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_-]+$/
+const VOICE_NAME = /^(?:[a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$/
 const SAMPLES = 'https://rhasspy.github.io/piper-samples/'
 
 const START: Duck = {
@@ -133,6 +133,9 @@ type Helper = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
 let helper: Helper | undefined
 let isHelperMissing = false
 let voiceName = DEFAULT_VOICE
+// Where this duck works, to tell it from those of other sessions.
+let place = ''
+let sessionId = ''
 let isInstalling = false
 let isRobotSpeaking = false
 let lastSaid = ''
@@ -170,6 +173,9 @@ const animate = async ($: EngineInterface) => {
   }
 }
 
+const whoAmI = (): string =>
+  place === '' ? settings.name : `${settings.name}, de ${place}`
+
 const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
   if (helper !== undefined || isHelperMissing) {
     return helper
@@ -188,6 +194,12 @@ const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
         String(settings.minLevel),
         '--voice',
         voiceName,
+        '--language',
+        settings.language.slice(0, 2),
+        '--session',
+        sessionId,
+        '--name',
+        whoAmI(),
       ],
     })
     helper = token
@@ -261,6 +273,7 @@ type News = {
   id?: number
   message?: string
   level?: number
+  name?: string
 }
 
 const obey = async ($: EngineInterface, news: News) => {
@@ -282,6 +295,9 @@ const obey = async ($: EngineInterface, news: News) => {
     await set($, { isSpeaking: false, telling: null })
   } else if (news.type === 'idle') {
     await deafen($)
+  } else if (news.type === 'taken') {
+    await deafen($)
+    $.ui.toast(`El micrófono pasó a ${news.name}`)
   } else if (news.type === 'error') {
     await trouble($, news.message ?? '')
   }
@@ -535,6 +551,7 @@ const speak = async (
     id: mine,
     text: speakable(text),
     isLast,
+    intro: `Soy ${speakable(whoAmI())}.`,
   })
 
   // The robot voice cannot be fed in pieces: it waits for the whole reply.
@@ -847,6 +864,8 @@ export const register: Register = (on, options) => {
       argumentHint: '[question | together | task | summary | voice | setup | mute | stop]',
       immediate: true,
     })
+    place = (await $.session.root()).split('/').at(-1) ?? ''
+    sessionId = await $.session.id()
     const stored = await $.store.get('voice')
     voiceName =
       typeof stored === 'string' && VOICE_NAME.test(stored) ? stored : DEFAULT_VOICE

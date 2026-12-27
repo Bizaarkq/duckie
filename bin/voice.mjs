@@ -4,7 +4,9 @@
 // It reads one JSON object per line and answers the same way:
 //   in:  { type: 'listen', on }  { type: 'say', id, text, isLast }  { type: 'hush' }
 //        { type: 'busy', on }
-//   out: ready | listening | hearing | heard { text, level } | quiet { level } | spoken { id } | idle | error { message }
+//        `intro` on a 'say' is spoken first when another session's duck spoke last.
+//   out: ready | listening | hearing | heard { text, level } | quiet { level } | spoken { id } | idle
+//        taken { name } | error { message }
 //
 // No audio is stored or leaves this machine.
 import { spawn } from 'node:child_process'
@@ -14,7 +16,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
+import { createFlock } from './flock.mjs'
 import { decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
+import { folderOf, packed } from './voices.mjs'
 
 const HOME = process.env.DUCKIE_HOME ?? join(homedir(), '.local/share/duckie')
 const MIC_RATE = 16_000
@@ -29,6 +33,7 @@ const INTERRUPT_WINDOWS = Math.ceil((0.5 * MIC_RATE) / WINDOW)
 const LEAD_SAMPLES = MIC_RATE * 0.6
 const FORGOTTEN_MIC_MS = 180_000
 const UNUSED_MS = 60_000
+const STUCK_MS = 120_000
 
 const arg = (name, fallback) => {
   const value = Number(process.argv[process.argv.indexOf(`--${name}`) + 1])
@@ -37,6 +42,11 @@ const arg = (name, fallback) => {
     ? value
     : fallback
 }
+
+const word = (name, fallback) =>
+  process.argv.includes(`--${name}`)
+    ? process.argv[process.argv.indexOf(`--${name}`) + 1]
+    : fallback
 
 const speed = Math.min(2, Math.max(0.5, arg('speed', 1)))
 const pause = Math.min(3, Math.max(0.4, arg('pause', 1)))
@@ -49,18 +59,19 @@ const fail = error => tell({ type: 'error', message: String(error?.message ?? er
 
 const models = join(HOME, 'models')
 const voices = join(models, 'voices')
-const wanted = process.argv[process.argv.indexOf('--voice') + 1]
+const wanted = word('voice', '')
+const language = word('language', 'es')
 
 /** The chosen voice, or whichever is installed. */
 const voiceFolder = () => {
   const names = existsSync(voices) ? readdirSync(voices).sort() : []
-  const name = names.includes(wanted) ? wanted : names[0]
+  const mine = folderOf(wanted)
 
-  return join(voices, name ?? 'none')
+  return names.includes(mine) ? mine : (names[0] ?? 'none')
 }
 
 const paths = {
-  voice: voiceFolder(),
+  voice: join(voices, voiceFolder()),
   ears: join(models, 'ears'),
   vad: join(models, 'silero_vad.onnx'),
 }
@@ -81,23 +92,71 @@ if (!Object.values(paths).every(existsSync)) {
 
 // ---- Mouth ----
 
-const voiceModel = readdirSync(paths.voice).find(file => file.endsWith('.onnx'))
+const flock = createFlock({
+  home: HOME,
+  id: word('session', String(process.pid)),
+  name: word('name', 'Duckie'),
+  onTaken: name => {
+    deafen()
+    tell({ type: 'taken', name })
+  },
+  onHushed: () => hush(),
+})
+
+const inVoice = file => join(paths.voice, file)
+const engine = voiceFolder()
+// Another voice of the folder in use is as good as none being chosen.
+const sid = packed(wanted)?.pack === engine ? packed(wanted).sid : 0
+
+const ENGINES = {
+  supertonic: () => ({
+    supertonic: {
+      durationPredictor: inVoice('duration_predictor.int8.onnx'),
+      textEncoder: inVoice('text_encoder.int8.onnx'),
+      vectorEstimator: inVoice('vector_estimator.int8.onnx'),
+      vocoder: inVoice('vocoder.int8.onnx'),
+      ttsJson: inVoice('tts.json'),
+      unicodeIndexer: inVoice('unicode_indexer.bin'),
+      voiceStyle: inVoice('voice.bin'),
+    },
+  }),
+  kokoro: () => ({
+    kokoro: {
+      model: inVoice('model.onnx'),
+      voices: inVoice('voices.bin'),
+      tokens: inVoice('tokens.txt'),
+      dataDir: inVoice('espeak-ng-data'),
+      lexicon: inVoice('lexicon-us-en.txt'),
+      lang: 'es',
+    },
+  }),
+  piper: () => ({
+    vits: {
+      model: inVoice(readdirSync(paths.voice).find(file => file.endsWith('.onnx')) ?? 'missing.onnx'),
+      tokens: inVoice('tokens.txt'),
+      dataDir: inVoice('espeak-ng-data'),
+    },
+  }),
+}
 
 const mouth = sherpa.OfflineTts.createAsync({
-  model: {
-    vits: {
-      model: join(paths.voice, voiceModel ?? 'missing.onnx'),
-      tokens: join(paths.voice, 'tokens.txt'),
-      dataDir: join(paths.voice, 'espeak-ng-data'),
-    },
-    numThreads: 4,
-    provider: 'cpu',
-  },
+  model: { ...(ENGINES[engine] ?? ENGINES.piper)(), numThreads: 4, provider: 'cpu' },
 })
+
+// Supertonic talks slowly, and past five steps it only gets later, not clearer.
+const request = text =>
+  engine === 'supertonic'
+    ? {
+        text,
+        generationConfig: { sid, speed: speed * 1.1, numSteps: 5, extra: { lang: language } },
+      }
+    : { text, sid, speed }
 
 let player = null
 let saying = { id: null, text: '' }
 let lastSpokeAt = 0
+// When the last piece of a reply came: one that never ends must not keep the turn.
+let lastPieceAt = 0
 // Ids grow: a piece of a reply already cut off is dropped.
 let endedId = 0
 let lastSaid = ''
@@ -131,6 +190,7 @@ const hush = () => {
   saying = { id: null, text: '' }
   player?.kill()
   player = null
+  flock.yieldFloor()
 
   if (id !== null) {
     endedId = id
@@ -139,7 +199,7 @@ const hush = () => {
   }
 }
 
-const say = ({ id, text, isLast }) => {
+const say = ({ id, text, isLast, intro }) => {
   if (id <= endedId) return
 
   if (saying.id !== id) {
@@ -147,15 +207,22 @@ const say = ({ id, text, isLast }) => {
     saying = { id, text: '' }
   }
 
-  saying.text += ` ${text}`
-  lastSaid = saying.text
+  lastPieceAt = Date.now()
   queue = queue
     .then(async () => {
       const voice = await mouth
 
-      for (const sentence of sentences(text)) {
+      if (!(await flock.takeFloor(() => saying.id === id))) return
+      // In a conversation the person knows who is answering.
+      const isStranger = saying.text === '' && flock.spokeLast() && mic === null
+      const all = intro && isStranger ? `${intro} ${text}` : text
+      saying.text += ` ${all}`
+      lastSaid = saying.text
+      flock.announce(all)
+
+      for (const sentence of sentences(all)) {
         if (saying.id !== id) return
-        const audio = await voice.generateAsync({ text: sentence, sid: 0, speed })
+        const audio = await voice.generateAsync(request(sentence))
         if (saying.id !== id) return
         player ??= openSpeaker(voice.sampleRate)
         // A player that dies must not take the process with it.
@@ -242,6 +309,7 @@ const openMic = () => {
 const deafen = () => {
   const old = mic
   mic = null
+  flock.dropEars()
   old?.kill()
 }
 
@@ -252,6 +320,17 @@ const listen = async () => {
   await loadEars()
   // Turned off while the model loaded.
   if (mic !== mine) return
+
+  if (!(await flock.takeEars())) {
+    if (mic === mine) mic = null
+    tell({ type: 'error', message: 'no-microphone' })
+    return
+  }
+
+  if (mic !== mine) {
+    if (mic === null) flock.dropEars()
+    return
+  }
 
   const vad = new sherpa.Vad(
     {
@@ -287,6 +366,7 @@ const listen = async () => {
   let levels = []
   let overlapped = null
   let isChecking = false
+  let doubts = 0
   let work = Promise.resolve()
   lastHeardAt = Date.now()
 
@@ -305,16 +385,23 @@ const listen = async () => {
 
     lastHeardAt = Date.now()
     hush()
+    flock.hushOthers()
     tell({ type: 'heard', text, level })
   }
 
   // Someone talking over the duck: it yields once their words are not its own.
+  // A word cut in half reads as another, so a single check proves nothing.
   const interrupt = async (samples, over) => {
     isChecking = true
 
     try {
       const text = await transcribe(samples)
-      if (mic === mine && isInterruption(text) && !isEcho(text, over)) hush()
+      doubts = isInterruption(text) && !isEcho(text, over) ? doubts + 1 : 0
+
+      if (mic === mine && doubts >= 2) {
+        hush()
+        flock.hushOthers()
+      }
     } finally {
       isChecking = false
     }
@@ -336,7 +423,7 @@ const listen = async () => {
     if (vad.isDetected() && !isTalking) {
       isTalking = true
       const isOver = saying.id !== null || Date.now() - lastSpokeAt < 400
-      overlapped = isOver ? lastSaid : null
+      overlapped = isOver ? lastSaid : flock.heard()
     }
 
     const loud = levels.filter(level => level >= minLevel).length
@@ -346,9 +433,11 @@ const listen = async () => {
       tell({ type: 'hearing' })
     }
 
-    if (isTalking && saying.id !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
-      overlapped = saying.text
-      void interrupt(join32(talk, size), saying.text).catch(fail)
+    const inAir = saying.id !== null ? saying.text : flock.heard()
+
+    if (isTalking && inAir !== null && !isChecking && loud >= INTERRUPT_WINDOWS) {
+      overlapped = inAir
+      void interrupt(join32(talk, size), inAir).catch(fail)
     }
 
     while (!vad.isEmpty()) {
@@ -364,6 +453,7 @@ const listen = async () => {
       isTalking = false
       isShown = false
       overlapped = null
+      doubts = 0
       work = work.then(() => heard(samples, over, loud, level)).catch(fail)
     }
   }
@@ -389,6 +479,8 @@ let lastUsedAt = Date.now()
 
 setInterval(() => {
   const now = Date.now()
+
+  if (saying.id !== null && player === null && now - lastPieceAt > STUCK_MS) hush()
 
   if (saying.id !== null || (isBusy && mic)) {
     lastUsedAt = now

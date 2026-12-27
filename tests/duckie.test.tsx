@@ -53,7 +53,7 @@ const engine = (
     drafts: [] as string[],
     box: '',
     aborted: [] as string[],
-    told: [] as { type: string; text?: string; on?: boolean }[],
+    told: [] as { type: string; text?: string; on?: boolean; intro?: string }[],
   }
   const clock = mock.clock(on)
   mock.store(on)
@@ -95,6 +95,8 @@ const engine = (
       },
     }
   }
+  on('session.root', () => ({ value: '/work/panaderia' }))
+  on('session.id', () => ({ value: 's1' }))
   on('session.model', () => ({ value: 'test-model' }))
   on('model.fork', (_, e) => {
     seen.whole.push(e.prompt)
@@ -601,5 +603,29 @@ test('a wrong model says so and reads nothing more', { options: { model: 'broken
   expect(seen.whole).toEqual([])
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: /modelo "broken"/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a duck knows its project, and yields the microphone to another', async ($, on) => {
+  const { seen, clock, hear } = engine(on, '- Listo', true)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  await $.session.start(START)
+  await $.turn.complete(finished(LONG))
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.told.find(one => one.type === 'say')?.intro).toBe('Soy Duckie, de panaderia.')
+
+  await $.command.run({ ...COMMAND, args: '' })
+  await hear({ type: 'listening' })
+  await hear({ type: 'taken', name: 'Duckie, de tienda' })
+  await clock.settle()
+  expect(toasts).toEqual(['El micrófono pasó a Duckie, de tienda'])
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /micrófono abierto/ })).toBeUndefined()
   await ui.unmount()
 })

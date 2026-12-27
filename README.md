@@ -71,12 +71,22 @@ It opens its beak and flaps while it talks, puts on a top hat to tell you a summ
 
 ## Choose a voice
 
-There are more than 180 voices in over 40 languages. [Listen to them](https://rhasspy.github.io/piper-samples/), then tell the duck:
-
 ```
 /duckie voice es                    list the Spanish ones
-/duckie voice es_MX-claude-high     download it and use it
+/duckie voice supertonic-f4         download it and use it
 ```
+
+| Voices | Languages | Samples |
+| --- | --- | --- |
+| `supertonic-f1` to `f5`, `supertonic-m1` to `m5` | 31, one download for all | [Supertonic 3](https://huggingface.co/spaces/Supertone/supertonic-3) |
+| `kokoro-dora`, `kokoro-alex` | Spanish | [Kokoro](https://huggingface.co/spaces/hexgrad/Kokoro-TTS) |
+| More than 180 Piper voices, such as `es_MX-claude-high` | Over 40 | [Piper](https://rhasspy.github.io/piper-samples/) |
+
+Piper answers soonest. Supertonic and Kokoro say English technical words more clearly.
+
+## Several sessions
+
+Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "Soy Duckie, de my-project", when another one spoke last. Talking over any of them hushes it.
 
 ## Settings
 
@@ -114,10 +124,11 @@ Remove the plugin with `/plugin`, and the folder `~/.local/share/duckie`.
 claude --plugin-dir .
 claude plugin validate .
 claude plugin test .
+node --test bin/flock.test.mjs
 ```
 
 ## Credits
 
-[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license (the default, `es_AR-daniela-high`, is CC BY-SA 4.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). They are downloaded at setup, not included here.
+[Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license (the default, `es_AR-daniela-high`, is CC BY-SA 4.0) · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0). They are downloaded at setup, not included here.
 
 Duckie itself is [MIT](LICENSE).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs what Duckie needs to listen and talk, and one voice:
 #   setup.sh [voice]      default es_AR-daniela-high
-# The first run downloads about 600 MB; another voice, 25 to 115 MB.
+# The first run downloads about 600 MB; another voice, 25 to 350 MB.
 # Everything goes under ~/.local/share/duckie: remove that folder to uninstall.
 set -euo pipefail
 
@@ -10,7 +10,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${DUCKIE_HOME:-$HOME/.local/share/duckie}"
 release=https://github.com/k2-fsa/sherpa-onnx/releases/download
 
-if ! [[ "$voice" =~ ^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_-]+$ ]]; then
+if ! [[ "$voice" =~ ^([a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$ ]]; then
   echo "Not a voice name: $voice" >&2
   exit 1
 fi
@@ -56,9 +56,10 @@ if [ ! -d "$home/models/ears" ]; then
     45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d
 fi
 
-if [ ! -d "$home/models/voices/$voice" ]; then
+if ! node "$here/catalog.mjs" installed | grep -qxF -- "$voice"; then
   found="$(node "$here/catalog.mjs" resolve "$voice")"
-  unpack "${found% *}" "$home/models/voices/$voice" "${found#* }"
+  read -r folder url sha <<< "$found"
+  unpack "$url" "$home/models/voices/$folder" "$sha"
 fi
 
 echo "Ready: $voice"
