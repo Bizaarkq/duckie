@@ -36,7 +36,7 @@ export const splitSpeech = (text: string): { ready: string; rest: string } => {
     : { ready: text.slice(0, end + 1), rest: text.slice(end + 1) }
 }
 
-const plain = (text: string): string =>
+export const plain = (text: string): string =>
   text
     .toLowerCase()
     .normalize('NFD')

@@ -38,6 +38,7 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 | `/duckie together` | What you say goes to the task: build by talking |
 | `/duckie task` | Ends the talk and returns to the normal chat |
 | `/duckie summary` | Sums up the last reply again |
+| `/duckie go` | Lists your other chats; `/duckie go billing` goes to the one about billing |
 | `/duckie voice` | Shows your voice and how to change it |
 | `/duckie mute` | Turns the voice off or on |
 | `/duckie stop` | Stops talking and listening, and keeps the side talk |
@@ -54,6 +55,8 @@ There is nothing to press: it answers when you pause. Talk over it to interrupt 
 | "volvamos a la tarea" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "cerrá el micrófono" | Stops talking and listening |
+| "vamos con Duckie facturas", "llevame al chat de facturas" | Goes to that chat |
+| "mostrame los chats" | Lists your other chats |
 
 Single words often transcribe wrong: prefer the phrases.
 
@@ -87,6 +90,8 @@ Piper answers soonest. Supertonic and Kokoro say English technical words more cl
 ## Several sessions
 
 Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "Soy Duckie, de my-project", when another one spoke last. Talking over any of them hushes it.
+
+To move between them, press "Otros chats" in the pane, or say "vamos con Duckie facturas". The order must say Duckie, pato or chat, and any words of the chat's title or folder. The duck there greets you and takes over the microphone if it was open, and the chat opens in a new terminal tab (Ptyxis, GNOME Terminal, or your default terminal). Only background chats, those in `claude agents`, can be opened that way: one in a terminal of its own greets you there, and you switch to it yourself.
 
 ## Settings
 

@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import type { Duck } from '../types'
+import type { Chat, Duck } from '../types'
 import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
+import { findChats, nameOf, parseChats, spokenChat } from './chats'
 import {
   branchPrompt,
   DICTATED,
@@ -50,16 +51,29 @@ const START: Duck = {
   isOpen: false,
   hasNews: false,
   problem: '',
+  chats: null,
 }
 
 const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
-  shape: 'duck-5',
+  shape: 'duck-6',
 })
 
 // Apart from the duck, so a frame of animation never races a real change.
 const tick = atom({ plugin: 'duckie', key: 'tick' } as const, 0)
 const FRAME_MS = 350
 const UNSPOKEN_MS = 6000
+// How a duck calls another: a note in the store both read.
+const CALL = 'call'
+const CALL_CHECK_MS = 1000
+// Long enough to open a chat that was not running.
+const CALL_LASTS_MS = 45_000
+const CHAT_STATE = { waiting: 'te espera', working: 'trabajando', idle: '' } as const
+// Each opens a tab running what follows it.
+const TERMINALS = [
+  ['ptyxis', '--tab', '--'],
+  ['gnome-terminal', '--tab', '--'],
+  ['xdg-terminal-exec'],
+] as const
 
 // The first names of the commands. Unknown words are questions, so without this
 // an old habit would open the microphone.
@@ -136,6 +150,7 @@ let voiceName = DEFAULT_VOICE
 // Where this duck works, to tell it from those of other sessions.
 let place = ''
 let sessionId = ''
+let hasTitle = false
 let isInstalling = false
 let isRobotSpeaking = false
 let lastSaid = ''
@@ -304,7 +319,129 @@ const obey = async ($: EngineInterface, news: News) => {
 }
 
 /** Decides what words heard are for: the duck, the branch or the task. */
+type Call = { to: string; at: number; isListening: boolean; isPairing: boolean }
+
+const isCall = (value: unknown): value is Call =>
+  typeof value === 'object' && value !== null && 'to' in value && 'at' in value
+
+const agents = async ($: EngineInterface): Promise<string> => {
+  const run = await $.process.run(['claude', 'agents', '--json']).catch(() => undefined)
+
+  return run?.exitCode === 0 ? run.stdout : ''
+}
+
+/** This duck goes by its chat's title, or by its folder until there is one. */
+const identify = async ($: EngineInterface) => {
+  const title = nameOf(await agents($), sessionId)
+
+  if (title !== '') {
+    place = title
+    hasTitle = true
+  }
+}
+
+const openTab = async ($: EngineInterface, attachId: string): Promise<boolean> => {
+  for (const terminal of TERMINALS) {
+    const run = await $.process
+      .run([...terminal, 'claude', 'attach', attachId], { timeoutMs: 10_000 })
+      .catch(() => undefined)
+
+    if (run?.exitCode === 0) {
+      return true
+    }
+  }
+
+  return false
+}
+
+/** Hands the conversation to another chat's duck, and shows that chat. */
+const goTo = async ($: EngineInterface, chat: Chat) => {
+  const { isListening, isPairing } = await set($, { chats: null, problem: '' })
+  await hush($)
+  await $.store.set(CALL, { to: chat.id, at: await $.clock.now(), isListening, isPairing })
+
+  if (chat.attachId === null) {
+    $.ui.toast(`"${chat.name}" está abierto en otra terminal: su pato te avisa ahí.`)
+  } else if (!(await openTab($, chat.attachId))) {
+    $.ui.toast(`Ábrelo con: claude attach ${chat.attachId}`, { timeoutMs: 15_000 })
+  }
+}
+
+const showChats = async ($: EngineInterface): Promise<Chat[]> => {
+  const chats = parseChats(await agents($), sessionId)
+  await set($, { chats })
+
+  return chats
+}
+
+/** Goes to the chat some words name, or shows them all when that is not clear. */
+const seek = async ($: EngineInterface, said: string): Promise<string> => {
+  const chats = await showChats($)
+  const found = said === '' ? [] : findChats(said, chats)
+  const [only] = found
+
+  if (only && found.length === 1) {
+    await goTo($, only)
+
+    return `Vamos con ${only.name}.`
+  }
+
+  if (found.length > 1) {
+    await set($, { chats: found })
+
+    return `Hay ${found.length} parecidos. Elige en el panel.`
+  }
+
+  if (chats.length === 0) {
+    return 'No encontré otros chats abiertos.'
+  }
+
+  return said === ''
+    ? `Tienes ${chats.length === 1 ? 'otro chat' : `otros ${chats.length} chats`}. Elige en el panel.`
+    : 'No encontré ese chat. Elige en el panel.'
+}
+
+/** Answers when another chat's duck sends the person here. */
+const answerCall = async ($: EngineInterface) => {
+  const call = await $.store.get(CALL)
+
+  if (!isCall(call) || call.to !== sessionId) {
+    return
+  }
+
+  await $.store.delete(CALL)
+
+  if ((await $.clock.now()) - call.at > CALL_LASTS_MS) {
+    return
+  }
+
+  await open($)
+  $.ui.toast(`${settings.name}: aquí estoy, en ${place}`)
+  await say($, `Aquí estoy, en ${place}.`)
+
+  if (call.isPairing) {
+    await set($, { aim: 'task', isPairing: true })
+  }
+
+  if (call.isListening) {
+    await listen($)
+  }
+}
+
 const follow = async ($: EngineInterface, text: string) => {
+  const chat = spokenChat(text, settings.name)
+
+  if (chat !== undefined) {
+    const told = await seek($, chat)
+
+    // Once it goes elsewhere, the duck there is the one to talk.
+    if ((await read($, duck)).chats !== null) {
+      await say($, told)
+    }
+
+    return
+  }
+
   const { aim, branch, isPairing } = await read($, duck)
   const order = spokenOrder(text)
 
@@ -861,11 +998,13 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'duckie',
       description: `Talk with ${name}: ask on the side, or work on the task by voice`,
-      argumentHint: '[question | together | task | summary | voice | setup | mute | stop]',
+      argumentHint: '[question | together | task | summary | go | voice | setup | mute | stop]',
       immediate: true,
     })
     place = (await $.session.root()).split('/').at(-1) ?? ''
     sessionId = await $.session.id()
+    void identify($)
+    $.clock.every(CALL_CHECK_MS, () => void answerCall($))
     const stored = await $.store.get('voice')
     voiceName =
       typeof stored === 'string' && VOICE_NAME.test(stored) ? stored : DEFAULT_VOICE
@@ -880,6 +1019,7 @@ export const register: Register = (on, options) => {
       isPairing: false,
       isWorking: false,
       ears: 'off',
+      chats: null,
     })
 
     if (e.isInteractive) {
@@ -920,6 +1060,14 @@ export const register: Register = (on, options) => {
       await back($)
 
       return told('De vuelta en la tarea.')
+    }
+
+    const chat = /^go(?:\s+(.+))?$/.exec(args)
+
+    if (chat) {
+      await open($)
+
+      return told(await seek($, chat[1] ?? ''))
     }
 
     if (args === 'stop') {
@@ -1076,6 +1224,10 @@ export const register: Register = (on, options) => {
       turn = undefined
       await answered($)
       await busy($, false)
+
+      if (!hasTitle) {
+        void identify($)
+      }
     }
 
     if (e.agentId === undefined && e.reason === 'answer' && e.answer !== '') {
@@ -1244,7 +1396,28 @@ export const register: Register = (on, options) => {
               onPress={() => mute($)}
             />
           )}
+          <Button
+            key="chats"
+            hotkey="o"
+            label={now.chats === null ? 'Otros chats' : 'Ocultar chats'}
+            onPress={() => (now.chats === null ? showChats($) : set($, { chats: null }))}
+          />
         </Box>
+        {now.chats !== null && (
+          <Box flexDirection="column">
+            <Text bold>{now.chats.length === 0 ? 'No hay otros chats' : 'Ir a otro chat'}</Text>
+            {now.chats.map(chat => (
+              <Button
+                key={`chat-${chat.id}`}
+                plain
+                label={[chat.name, chat.folder, CHAT_STATE[chat.state]]
+                  .filter((part, i, all) => part !== '' && all.indexOf(part) === i)
+                  .join(' · ')}
+                onPress={() => goTo($, chat)}
+              />
+            ))}
+          </Box>
+        )}
       </Box>
     )
   })

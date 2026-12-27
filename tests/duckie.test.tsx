@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/speech.mjs'
 import { drawDuck, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
+import { findChats, parseChats, spokenChat } from '../hooks/chats'
 import {
   mayNeedAll,
   parsePoints,
@@ -37,17 +38,26 @@ const LONG = 'The login now validates the token. '.repeat(20)
  * Stands for the engine, recording what reaches the model, voice and task.
  * The voice helper is there only when asked for; `hear` speaks for it.
  */
+const AGENTS = JSON.stringify([
+  { id: 'aaaaaaaa', sessionId: 's1', cwd: '/work/panaderia', kind: 'background', name: '' },
+  { pid: 1, id: 'bbbbbbbb', sessionId: 's2', cwd: '/work/tienda', kind: 'background', name: 'Pagos con tarjeta', state: 'working', startedAt: 2 },
+  { id: 'cccccccc', sessionId: 's3', cwd: '/work/tienda', kind: 'background', name: 'Reporte de ventas', state: 'blocked', startedAt: 3 },
+  { pid: 2, sessionId: 's4', cwd: '/work/blog', kind: 'interactive', status: 'idle', startedAt: 1 },
+])
+
 const engine = (
   on: On,
   reply: string,
   hasHelper = false,
   lightReply = reply,
+  stored: Record<string, unknown> = {},
 ) => {
   const seen = {
     forks: [] as string[],
     /** Which of those read the whole conversation. */
     whole: [] as string[],
     models: [] as string[],
+    tabs: [] as string[][],
     spoken: [] as string[],
     task: [] as string[],
     drafts: [] as string[],
@@ -56,7 +66,7 @@ const engine = (
     told: [] as { type: string; text?: string; on?: boolean; intro?: string }[],
   }
   const clock = mock.clock(on)
-  mock.store(on)
+  mock.store(on, stored)
   on('command.register', () => ({ value: { command: 'duckie' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -119,12 +129,18 @@ const engine = (
     return answer(e.prompt, /They now ask/.test(e.prompt) ? lightReply : reply)
   })
   on('process.run', (_, e) => {
-    seen.spoken.push(e.argv.at(-1) ?? '')
+    const isList = e.argv.includes('agents')
+
+    if (e.argv.includes('attach')) {
+      seen.tabs.push([...e.argv])
+    } else if (!isList) {
+      seen.spoken.push(e.argv.at(-1) ?? '')
+    }
 
     return {
       value: {
         exitCode: 0,
-        stdout: '',
+        stdout: isList ? AGENTS : '',
         stderr: '',
         isStdoutTruncated: false,
         isStderrTruncated: false,
@@ -628,4 +644,78 @@ test('a duck knows its project, and yields the microphone to another', async ($,
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: /micrófono abierto/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('an order to change chats has to say duck or chat', () => {
+  const said = (text: string) => spokenChat(text, 'Duckie')
+  expect(said('Vamos con Ducky Facturas.')).toBe('facturas')
+  expect(said('Vamos con Docky de la consulta de precios.')).toBe('de la consulta de precios')
+  expect(said('Llévame al chat del reporte automático.')).toBe('del reporte automatico')
+  expect(said('Mostrame los chats.')).toBe('')
+  expect(said('Vamos con la base de datos primero.')).toBeUndefined()
+  expect(said('Vamos con dos cambios.')).toBeUndefined()
+  expect(said('Volvamos a la tarea.')).toBeUndefined()
+})
+
+test('a chat is found by its title or folder, slips included', () => {
+  const chats = parseChats(AGENTS, 's1')
+  expect(chats.map(chat => chat.id)).toEqual(['s2', 's4', 's3'])
+  const ids = (said: string) => findChats(said, chats).map(chat => chat.id)
+  expect(ids('de los pagos')).toEqual(['s2'])
+  expect(ids('reportes de venta')).toEqual(['s3'])
+  expect(ids('tienda')).toEqual(['s2', 's3'])
+  expect(ids('blog')).toEqual(['s4'])
+  expect(ids('el clima')).toEqual([])
+  expect(parseChats('nope', 's1')).toEqual([])
+})
+
+test('a spoken order opens the other chat and leaves the task alone', async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'together' })
+  await hear({ type: 'listening' })
+  await hear({ type: 'heard', text: 'Vamos con Ducky pagos.' })
+  await clock.settle()
+  expect(seen.tabs).toEqual([['ptyxis', '--tab', '--', 'claude', 'attach', 'bbbbbbbb']])
+  expect(seen.task).toEqual([])
+  expect(seen.forks).toEqual([])
+})
+
+test('the pane lists the other chats, and a press goes there', async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'chats' })
+  await clock.settle()
+  await ui.press({ key: 'chat-s3' })
+  await clock.settle()
+  expect(seen.tabs[0]?.at(-1)).toBe('cccccccc')
+  expect(await ui.find({ type: 'Text', text: /Ir a otro chat/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+const called = async ($: TestEngine, on: On, to: string, at: number) => {
+  const call = { to, at, isListening: true, isPairing: false }
+  const { seen, clock } = engine(on, 'x', true, 'x', { call })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start(START)
+
+  for (let i = 0; i < 3; i += 1) {
+    await clock.advance(1000)
+    await clock.settle()
+  }
+
+  return seen.told.map(one => one.type)
+}
+
+test('a duck called from another chat greets and listens, once', async ($, on) => {
+  expect(await called($, on, 's1', 0)).toEqual(['say', 'listen'])
+})
+
+test('a call to another chat is not its own', async ($, on) => {
+  expect(await called($, on, 's9', 0)).toEqual([])
+})
+
+test('an old call opens no microphone', async ($, on) => {
+  expect(await called($, on, 's1', -60_000)).toEqual([])
 })

@@ -6,6 +6,19 @@ export type Ears = 'off' | 'loading' | 'on' | 'hearing'
 /** Where the person's words go: a side branch, or the task itself. */
 export type Aim = 'branch' | 'task'
 
+/** Another session of Claude Code. */
+export type Chat = {
+  /** Its session id. */
+  id: string
+  /** What `claude attach` takes; null when only its own terminal shows it. */
+  attachId: string | null
+  name: string
+  folder: string
+  state: 'waiting' | 'working' | 'idle'
+  isRunning: boolean
+  startedAt: number
+}
+
 export type Duck = {
   /** Key points of the last finished task. */
   points: string[]
@@ -35,6 +48,8 @@ export type Duck = {
   /** A summary arrived while the person was in a branch. */
   hasNews: boolean
   problem: string
+  /** The other chats to choose from, while they are shown. */
+  chats: Chat[] | null
 }
 
 declare module 'claude-code' {
