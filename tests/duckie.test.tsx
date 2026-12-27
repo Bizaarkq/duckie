@@ -12,6 +12,8 @@ import {
   mayNeedAll,
   parsePoints,
   pointLimit,
+  readable,
+  summaryPrompt,
   speakable,
   splitSpeech,
   spokenOrder,
@@ -1171,4 +1173,78 @@ test('it speaks the language of Claude, and the pane stays in English', async ($
   expect(await ui.find({ type: 'Text', text: /● ON/ })).toBeDefined()
   expect((await ui.find({ key: 'stop' }))?.props.label).toBe('Stop')
   await ui.unmount()
+})
+
+const REPLY = [
+  '## Login fixed',
+  'The token is checked now. '.repeat(20),
+  '| File | Change |',
+  '| --- | --- |',
+  '| auth.ts | checks the token |',
+  '```ts',
+  'const secret = 1',
+  '```',
+  '- See [the guide](http://a.b)',
+].join('\n')
+
+test('a whole reply is told with nothing lost but the code', () => {
+  const told = readable(REPLY, 'The code is on screen.')
+  expect(told).toMatch(/^Login fixed\. The token/)
+  expect(told).toMatch(/File, Change\. auth\.ts, checks the token\. The code is on screen\. See the guide\.$/)
+  expect(told).not.toMatch(/secret|---|\||http/)
+})
+
+test('medium asks for the same points, explained', () => {
+  expect(summaryPrompt('r', 3)).toMatch(/at most 3 key points.*one short sentence/)
+  expect(summaryPrompt('r', 3, 'medium')).toMatch(/at most 3 key points.*two or three short sentences/)
+})
+
+test('a full telling reads the reply itself and asks no model', { options: { detail: 'full' } }, async ($, on) => {
+  const { seen, clock } = engine(on, '- Listo', true)
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  await $.command.run({ ...COMMAND, args: '' })
+  await $.turn.complete(finished(REPLY))
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.told.findLast(one => one.type === 'say')?.text).toMatch(/^Login fixed\..*See the guide\.$/)
+  expect(seen.forks).toEqual([])
+  await ui.unmount()
+})
+
+test('another level can be asked for one reply', async ($, on) => {
+  const { seen, clock, hear } = engine(on, '- Listo', true)
+  const settle = async () => {
+    await clock.advance(1)
+    await clock.settle()
+  }
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'together' })
+  await hear({ type: 'listening' })
+  await $.turn.complete(finished(REPLY))
+  await settle()
+  expect(seen.forks.length).toBe(1)
+  expect(seen.forks[0]).toMatch(/one short sentence/)
+
+  await $.command.run({ ...COMMAND, args: 'summary medium' })
+  await settle()
+  expect(seen.forks[1]).toMatch(/two or three short sentences/)
+
+  await hear({ type: 'heard', text: 'Contame todo.' })
+  await settle()
+  expect(seen.told.findLast(one => one.type === 'say')?.text).toMatch(/^Login fixed\./)
+  await hear({ type: 'heard', text: 'Sum it up' })
+  await settle()
+  expect(seen.forks.length).toBe(3)
+  expect(seen.forks[2]).toMatch(/one short sentence/)
+  expect(seen.task).toEqual([])
+})
+
+test('the levels are asked for by whole phrases', () => {
+  expect(spokenOrder('Contame todo')).toBe('full')
+  expect(spokenOrder('Read the whole reply.')).toBe('full')
+  expect(spokenOrder('Dame más detalle')).toBe('medium')
+  expect(spokenOrder('Dame el resumen')).toBe('brief')
+  expect(spokenOrder('Contame todo sobre los tokens')).toBeUndefined()
+  expect(spokenOrder('Resumí el archivo de ventas')).toBeUndefined()
 })

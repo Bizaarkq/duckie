@@ -9,6 +9,12 @@ export const pointLimit = (value: unknown): number => {
   return Number.isFinite(count) ? Math.min(MAX_POINTS, Math.max(1, count)) : 5
 }
 
+/** How much of a long reply the duck tells. */
+export type Detail = 'brief' | 'medium' | 'full'
+
+export const isDetail = (value: unknown): value is Detail =>
+  value === 'brief' || value === 'medium' || value === 'full'
+
 export const parsePoints = (text: string, limit: number): string[] =>
   text
     .split('\n')
@@ -24,6 +30,26 @@ export const speakable = (text: string): string =>
     .replace(/[`*#|>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+
+/**
+ * A whole reply for the ear: table rows as phrases, links by their name, and
+ * code only announced, since hearing it helps nobody.
+ */
+export const readable = (text: string, codeOnScreen: string): string =>
+  text
+    .replace(/```[\s\S]*?(?:```|$)/g, `\n${codeOnScreen}\n`)
+    .replace(/^[ \t|:-]*-{3,}[ \t|:-]*$/gm, '')
+    .replace(/^[ \t]*\|(.+?)\|?[ \t]*$/gm, (_, row: string) =>
+      row.split('|').map(cell => cell.trim()).filter(Boolean).join(', '),
+    )
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^[ \t]*(?:[-*•]|#+|>)[ \t]+/gm, '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '')
+    // Each line ends, or the voice would run a title into what follows.
+    .map(line => (/[.!?:;…,]\W*$/.test(line) ? line : `${line}.`))
+    .join(' ')
 
 /** Splits what a reply holds so far into whole sentences and an unfinished rest. */
 export const splitSpeech = (text: string): { ready: string; rest: string } => {
@@ -45,7 +71,7 @@ export const plain = (text: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do'
+export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do' | Detail
 
 const LEAD = '(?:(?:bueno|listo|ok|dale|perfecto|genial|okay|great|now|hey|duckie) )*'
 // Phrases, since single words often transcribe wrong. Where a slip is common the
@@ -72,6 +98,9 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['branch', /(i have |ive got |i got |just )?(a|one) (quick |side )?(question|doubt)|side question|this is on the side/],
   ['pair', new RegExp(`lets (work|build|code|continue|keep going)( together)?( (on|with) ${TASK})?|work together`)],
   ['do', new RegExp(`(lets )?do it|(build|implement) it|(take|send|bring|hand) (it|that|this)( over)? to (${TASK}|claude)`)],
+  ['full', /(contame|cuentame|decime|dime|leeme|lee|leelo) (todo|completo|entero|la respuesta (completa|entera))|(tell me|read me|read) (everything|it all|all of it|the whole (thing|reply|answer)|the full (reply|answer))/],
+  ['medium', /(contame|cuentame|damelo|dame|decime|dime) (con )?(un poco )?mas detalles?|(tell me|give me) (a (bit|little) )?more details?/],
+  ['brief', /(resumi|resumime|resumimelo|resumeme|resumemelo|resumelo|resumilo)|(contame|cuentame|dame) (el resumen|lo importante)|sum it up|(tell me|give me) (the summary|the short version|what matters)/],
   ['do', /(tell|send|give|pass|hand) claude (all |everything )?(what |that )?(we|weve) (talked about|discussed|said)( \w+){0,3}/],
 ]
 
@@ -127,10 +156,18 @@ export const EXPLAIN = 'Explain this point:'
 export const mayNeedAll = (reply: string): boolean =>
   NEEDS_ALL.startsWith(reply.trim().slice(0, NEEDS_ALL.length))
 
-export const summaryPrompt = (report: string, limit: number): string =>
+export const summaryPrompt = (
+  report: string,
+  limit: number,
+  detail: 'brief' | 'medium' = 'brief',
+): string =>
   `[Side channel, not part of the task] Sum up what was just done or found for ` +
   `someone overwhelmed by long reports. Write at most ${limit} key points, fewer ` +
-  `if fewer matter, one per line starting with "- ", each one short sentence. ` +
+  `if fewer matter, one per line starting with "- ", each ` +
+  (detail === 'brief'
+    ? 'one short sentence. '
+    : 'two or three short sentences on that same line: what it is, why, and ' +
+      'what it means for them, with the names and numbers that matter. ') +
   `Put first anything that failed, is pending, or needs the person's decision. ` +
   `${HASTE}\n\nThe report:\n${report}`
 

@@ -17,15 +17,18 @@ import {
   DICTATED,
   EXPLAIN,
   handover,
+  isDetail,
   MAX_POINTS,
   mayNeedAll,
   parsePoints,
   pointLimit,
+  readable,
   speakable,
   splitSpeech,
   spokenOrder,
   summaryPrompt,
 } from './text'
+import type { Detail } from './text'
 
 const PANE = 'duckie'
 // A light request carries only what it needs, never the conversation. The cap
@@ -118,6 +121,7 @@ const short = (text: string, room: number): string =>
 type Settings = {
   name: string
   limit: number
+  detail: Detail
   hasVoice: boolean
   /** The person's own phrases, instead of the output style's. */
   hasOwnPhrases: boolean
@@ -137,6 +141,7 @@ type Settings = {
 const settingsFrom = (options: PluginOptions): Settings => ({
   name: String(options.name ?? '').trim() || 'Duckie',
   limit: pointLimit(options.points),
+  detail: isDetail(options.detail) ? options.detail : 'brief',
   hasVoice: options.voice !== false,
   hasOwnPhrases: options.phrases === 'custom',
   language: String(options.language ?? '').trim(),
@@ -532,10 +537,13 @@ const follow = async ($: EngineInterface, text: string) => {
     return
   }
 
-  const { aim, branch, isPairing } = await read($, duck)
+  const { aim, branch, isPairing, report } = await read($, duck)
   const order = spokenOrder(text)
 
-  if (order === 'mute') {
+  // In a side talk "tell me more" is about the talk: it goes on as a question.
+  if (isDetail(order) && branch.length === 0 && report !== '') {
+    await summarize($, order)
+  } else if (order === 'mute') {
     await say($, await oneOf($, manners.muted))
     // Only what comes after stays unsaid: those words are already on their way.
     await set($, { isMuted: true })
@@ -1000,12 +1008,31 @@ const learnManners = async ($: EngineInterface) => {
   }
 }
 
-const summarize = async ($: EngineInterface) => {
+/** Tells the last long reply: its key points, or all of it. */
+const summarize = async ($: EngineInterface, detail: Detail = settings.detail) => {
   const { report } = await read($, duck)
   forget()
   const mine = request
+
+  // Nothing to write, so no model is asked.
+  if (detail === 'full') {
+    const now = await update($, duck, old => ({
+      ...old,
+      points: [],
+      isThinking: false,
+      problem: '',
+      hasNews: isAside(old),
+    }))
+
+    if (!isAside(now)) {
+      await say($, readable(report, linesIn(language).codeOnScreen), 'summary')
+    }
+
+    return
+  }
+
   await set($, { isThinking: true, problem: '' })
-  const prompt = summaryPrompt(report, settings.limit)
+  const prompt = summaryPrompt(report, settings.limit, detail)
   const reply = await (settings.readsAll
     ? $.model.fork({ prompt })
     : $.model.complete({ ...LIGHT, model: await lightModel($), prompt })
@@ -1297,7 +1324,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'duckie',
       description: `Talk with ${name}: ask on the side, or work on the task by voice`,
-      argumentHint: '[question | together | task | summary | go | voice | setup | mute | stop]',
+      argumentHint: '[question | together | task | summary [brief, medium, full] | go | voice | setup | mute | stop]',
       immediate: true,
     })
     place = (await $.session.root()).split('/').at(-1) ?? ''
@@ -1407,14 +1434,18 @@ export const register: Register = (on, options) => {
 
     await open($)
 
-    if (args === 'summary') {
+    const summary = /^summary(?:\s+(\S+))?$/.exec(args)
+
+    if (summary && (summary[1] === undefined || isDetail(summary[1]))) {
+      const detail = isDetail(summary[1]) ? summary[1] : settings.detail
+
       if ((await read($, duck)).report === '') {
         return told('There is no task to sum up yet.')
       }
 
-      $.clock.after(0, () => void summarize($))
+      $.clock.after(0, () => void summarize($, detail))
 
-      return told(`${name} is summing up.`)
+      return told(detail === 'full' ? `${name} is reading it all.` : `${name} is summing up.`)
     }
 
     if (args === 'together') {
@@ -1635,7 +1666,9 @@ export const register: Register = (on, options) => {
           </Box>
         ) : now.points.length === 0 ? (
           <Text dimColor>
-            When a long task ends, I tell you what matters.
+            {now.report.length >= LONG_REPLY
+              ? 'The whole reply is in the conversation. Ask me about any part.'
+              : 'When a long task ends, I tell you what matters.'}
           </Text>
         ) : (
           <Box flexDirection="column">

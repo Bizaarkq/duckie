@@ -20,6 +20,8 @@ export type Lines = {
   noChats: string
   chats: (count: number) => string
   noSuchChat: string
+  /** Instead of a block of code, when a whole reply is read. */
+  codeOnScreen: string
 }
 
 export const ENGLISH: Lines = {
@@ -44,6 +46,7 @@ export const ENGLISH: Lines = {
   chats: count =>
     `You have ${count === 1 ? 'one other chat' : `${count} other chats`}. Choose in the pane.`,
   noSuchChat: 'I did not find that chat. Choose in the pane.',
+  codeOnScreen: 'The code is on screen.',
 }
 
 const SPANISH: Lines = {
@@ -68,6 +71,7 @@ const SPANISH: Lines = {
   chats: count =>
     `Tienes ${count === 1 ? 'otro chat' : `otros ${count} chats`}. Elige en el panel.`,
   noSuchChat: 'No encontré ese chat. Elige en el panel.',
+  codeOnScreen: 'El código está en pantalla.',
 }
 
 const OWN: Readonly<Record<string, Lines>> = { en: ENGLISH, es: SPANISH }

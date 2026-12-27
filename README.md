@@ -74,7 +74,7 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 | `/duckie <question>` | The same, and asks in writing |
 | `/duckie together` | What you say goes to the task: build by talking |
 | `/duckie task` | Ends the talk and returns to the normal chat |
-| `/duckie summary` | Sums up the last reply again |
+| `/duckie summary` | Tells the last reply again; add `brief`, `medium` or `full` for another level just this once |
 | `/duckie go` | Lists your other chats; `/duckie go billing` goes to the one about billing |
 | `/duckie voice` | Shows your voice and how to change it |
 | `/duckie mute` | Turns the voice off or on |
@@ -96,6 +96,7 @@ The options are a list, the main one always first. Click one, or type `d` and it
 | "I have a question" | "tengo una duda" | Opens a side talk |
 | "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
 | "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
+| "sum it up", "give me more details", "tell me everything" | "resumilo", "dame más detalle", "contame todo" | Tells the last reply again, at that level. In a side talk these are questions like any other |
 | "stop the task", "cancel that" | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "close the microphone" | "cerrá el micrófono" | Stops talking and listening |
 | "mute yourself", "turn on your voice" | "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |
@@ -115,6 +116,18 @@ Both work whatever your language is. Single words often transcribe wrong: prefer
 ```
 
 It opens its beak and flaps while it talks, puts on a top hat to tell you a summary, wags its tail when a permission or a question waits for you, and dozes off when muted. "Animate the duck" in `/config` keeps it still.
+
+## How much it tells
+
+After a long reply the duck tells you about it. "How much it tells" in `/config` sets the level:
+
+| Level | What you hear | Tokens |
+| --- | --- | --- |
+| `brief` | The key points, a sentence each | One small request |
+| `medium` | The same points, explained: what, why and what it means for you | One small request, with a longer answer |
+| `full` | The whole reply, word for word. Code is only announced, since it is on screen | None |
+
+"Key points" limits how many there are in the first two. A long reply read in full can take minutes: talk over the duck or press Stop to cut it.
 
 ## Choose a voice
 
@@ -189,7 +202,7 @@ To move between them, press "Other chats" in the pane, or say "let's go to Ducki
 
 ## Settings
 
-In `/config`, search for "duckie": name, key points (1 to 7; try 7), reading aloud, voice speed, the pause before it answers, and the quietest voice it takes for yours.
+In `/config`, search for "duckie": name, key points (1 to 7; try 7), how much it tells, reading aloud, voice speed, the pause before it answers, and the quietest voice it takes for yours.
 
 If noises interrupt the duck, or it misses you, compare the level the pane shows for each sound with "Quietest voice (dB)" and set it between your voice and the noise.
 
@@ -197,7 +210,7 @@ If noises interrupt the duck, or it misses you, compare the level the pane shows
 
 Listening, transcribing and speaking happen on your machine and use no tokens. These do, on top of the task's own work:
 
-- Each automatic summary, after a reply of 400 characters or more while the pane is open: one small request with that reply only.
+- Each automatic summary, after a reply of 400 characters or more while the pane is open: one small request with that reply only. At the `full` level, none.
 - Each thing you say or ask in a side talk: one small request with the last reply, its key points and the side talk.
 - Its greetings and farewells: one request the first time you talk, and again only if you change Claude's output style or language. None with your own phrases.
 

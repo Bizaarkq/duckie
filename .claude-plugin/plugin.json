@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -17,6 +17,17 @@
       "default": 5,
       "min": 1,
       "max": 7
+    },
+    "detail": {
+      "type": "string",
+      "title": "How much it tells",
+      "description": "After a long reply. brief: the key points, a sentence each. medium: the same points, explained. full: the whole reply, read as it is, which uses no tokens.",
+      "options": [
+        "brief",
+        "medium",
+        "full"
+      ],
+      "default": "brief"
     },
     "voice": {
       "type": "boolean",
