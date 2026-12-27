@@ -227,6 +227,10 @@ claude plugin test .
 node --test bin/flock.test.mjs
 ```
 
+## How it was made
+
+Duckie was built in one long conversation in Claude Code. [Bizaarkq](https://github.com/Bizaarkq) brought the idea, decided how it should behave and tried it along the way; Claude Opus 5.6 wrote the code, the tests and this page.
+
 ## Credits
 
 [Piper](https://github.com/OHF-Voice/piper1-gpl) voices, each under its own license · [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M, which restricts some uses) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) · [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0) · [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), which contains [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3.0). They are downloaded at setup, not included here.
