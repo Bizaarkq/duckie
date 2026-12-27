@@ -93,7 +93,7 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['cancel', /(para|frena|deten|detene|cancela|corta|interrumpe) (la tarea|eso|todo|lo que estas haciendo)/],
   ['stop', /(cerra|cierra|apaga) el (microfono|micro)|deja de escuchar( \w+)?|basta|callate|silencio|para|detenete|detente|frena|cancela|cancelalo|chau( \w+)?|adios( \w+)?/],
   ['branch', /(\w+ )?una (duda|pregunta)( aparte)?|(abramos|abri|abre) una rama|esto es aparte/],
-  ['pair', /(trabajemos|desarrollemos|sigamos|continuemos)( juntos)?( (con|en) la tarea)?|sigamos (desarrollando|trabajando)( juntos)?/],
+  ['pair', /trabajamos juntos|(trabajemos|desarrollemos|sigamos|continuemos)( juntos)?( (con|en) la tarea)?|sigamos (desarrollando|trabajando)( juntos)?/],
   ['do', /ha\w{1,4}moslo|hagamos eso|hacelo|hazlo|implementalo|(llevalo|pasalo|lleva eso|pasa eso) a la tarea/],
   ['do', new RegExp(`${HAND}( todo)? lo que (hablamos|conversamos|charlamos)( \\w+){0,4}`)],
   ['do', new RegExp(`${HAND}( todo| eso| esto)* (a la tarea|a la sesion|a claude|al chat principal)`)],
@@ -120,15 +120,23 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
 // conversación" may well mean the one with the duck, and must cancel nothing.
 const TASK_PLACE = /\b(a|en|con) la conversacion(?: actual| principal)?\b/g
 
-const IT = '(?:l[oa]s?|sel[oa])'
-const THERE = '(?:a|en|con) (?:la )?(?:tarea|sesion|chat principal|claude)'
+const IT = '(?:l[oa]s?|sel[oa]s?)'
+// The small words get lost in the transcription: "llévala la conversación".
+const THERE =
+  '(?:(?:a|en|con) )?(?:(?:la|esta) )?(?:tarea|sesion|chat principal|conversacion(?: actual| principal)?)|a claude'
+const WHAT =
+  '(?:(?:todo|toda|eso|esto|lo ultimo|(?:un|el) resumen|(?:esta|la) charla|lo que (?:hablamos|conversamos|charlamos|dijimos))(?: de)? ?)+'
+const WISH = '(?:podes|puedes|podrias|quiero|quisiera|necesito|vamos a|me gustaria)'
 const HANDED = [
-  new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada|mete|agrega)${IT} (?:\\w+ ){0,3}${THERE}\\b`),
-  new RegExp(`\\b(?:podes|puedes|podrias|quiero|vamos a) (?:llevar|pasar|mandar|enviar|meter|agregar)(?:${IT}|(?: \\w+){1,5}) ${THERE}\\b`),
-  /\b(?:take|bring|move|hand|send) (?:it|this|that|all this|all of this|what we (?:discussed|talked about)) (?:over )?to (?:the |our )?(?:(?:current|main) )?(?:conversation|task|chat)\b/,
+  new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada|mete|agrega|pone|pon|suma)${IT} (?:\\w+ ){0,3}(?:${THERE})\\b`),
+  new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada|mete|agrega|pone|pon|suma)(?:le)? ${WHAT}(?:${THERE})\\b`),
+  new RegExp(`\\b${WISH} (?:llevar|pasar|mandar|enviar|meter|agregar|poner|sumar)(?:${IT}|(?: \\w+){1,5}) (?:${THERE})\\b`),
+  new RegExp(`\\bque (?:(?:me|le|se) )?(?:${IT} )?(?:lleves|pases|mandes|envies|traslades|metas|agregues|pongas|sumes) (?:${WHAT})?(?:${THERE})\\b`),
+  /\b(?:pasa|pasale|lleva|manda|mandale)(?: toda)? (?:la|esta) (?:conversacion|charla)(?: a claude| a la tarea)?$/,
+  /\b(?:take|bring|move|hand|send|put) (?:it|this|that|all this|all of this|what we (?:discussed|talked about)|a summary) (?:over )?(?:to|in|into) (?:the |our )?(?:(?:current|main) )?(?:conversation|task|chat)\b/,
 ]
 const NOT_YET =
-  /\b(?:no (?:podes|puedes|podrias|quiero|vamos a)|(?:dont|do not|cannot|cant|not|when|how)\b(?: \w+){0,3} (?:take|bring|move|hand|send))\b/
+  /\b(?:no (?:podes|puedes|podrias|quiero|quisiera|necesito|vamos a|me gustaria|hace falta)|no (?:l[oa]s? )?(?:lleves|pases|mandes|envies|metas|agregues|pongas)|como hago|(?:que pasa|y) si|(?:dont|do not|cannot|cant|not|when|how)\b(?: \w+){0,3} (?:take|bring|move|hand|send|put))\b/
 const LONGEST = 40
 
 /**
@@ -174,6 +182,11 @@ export const handover = (branch: readonly Exchange[], said = ''): string =>
   branch
     .map(one => `Me: ${one.question}\nDuck: ${one.answer}`)
     .join('\n\n')
+
+const HOW_TO_HAND =
+  'You cannot hand this talk to the main ' +
+  'conversation, but the program can: when they want that, tell them to say just ' +
+  '"take it to the conversation" ("llevalo a la conversación").'
 
 const HASTE =
   'You have no tools: answer straight away from this conversation, without ' +
@@ -247,7 +260,7 @@ export const branchPrompt = (
     (isExtract
       ? ONLY_EXTRACT
       : 'If this conversation does not hold the answer, say so.') +
-    ` ${HASTE}` +
+    ` ${HASTE} ${HOW_TO_HAND}` +
     (report ? `\n\nLast report:\n${report}` : '') +
     (told ? `\n\nKey points you gave them:\n${told}` : '') +
     (said ? `\n\nThis side talk so far:\n${said}` : '') +

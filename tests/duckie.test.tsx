@@ -2105,3 +2105,42 @@ test('without hands free, permissions and questions are only for the screen', as
   await clock.settle()
   expect(lastSaid(seen.told)).toBe('I need you to choose on screen. Which base? Postgres, or SQLite.')
 })
+
+test('the side talk is handed over however it is asked for', async ($, on) => {
+  for (const text of [
+    'Ah claro, llévala la conversación',
+    'Llévalo a conversación',
+    'Me interesa, llevá lo último a la conversación',
+    'Llevá un resumen a la conversación',
+    'Llevá esto a la conversación',
+    'Quiero que lleves esto a la conversación',
+    'Necesito que lo pongas en la conversación actual',
+    'Me gustaría pasar el resumen a la conversación',
+    'Pasá todo lo que hablamos a la conversación',
+    'Pasá la conversación',
+  ]) {
+    expect([text, isHandover(text)]).toEqual([text, true])
+  }
+  for (const text of [
+    'No la lleves a la conversación',
+    'No quiero que lo pongas en la conversación',
+    '¿Qué pasa si lo llevás a la conversación?',
+    '¿Cómo hago para llevarlo a la conversación?',
+    'Pasá la conversación a un archivo',
+    'El botón lleva el texto a la conversación',
+    'Poné el botón en la conversación',
+  ]) {
+    expect([text, isHandover(text)]).toEqual([text, false])
+  }
+  expect(spokenOrder('Trabajamos juntos')).toBe('pair')
+  expect(spokenOrder('Trabajamos en la tarea')).toBeUndefined()
+
+  const { seen, clock, say } = await talking($, on, 'Un doble.')
+  await say('Trabajemos juntos')
+  await say('Por cierto, ¿qué es un mock?')
+  await clock.settle()
+  await say('Pasá la conversación')
+  await clock.settle()
+  expect(seen.task).toHaveLength(1)
+  expect(seen.task[0]).toMatch(/qué es un mock[\s\S]*Un doble\./)
+})
