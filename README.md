@@ -16,6 +16,38 @@ Conversación actual › ¿Qué es un JWT? › ¿Y quién lo firma?
 
 > **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane and the spoken orders are in Spanish; the duck answers in the language you use.
 
+## How it works
+
+```mermaid
+flowchart TD
+  You(["🎙️ You speak"]) --> Ears["<b>Ears</b><br/>turn your voice into text"]
+  Ears --> Route{"What did<br/>you say?"}
+
+  Route -->|"an order<br/>«silenciate»"| Order["<b>Duckie obeys</b><br/>by itself"]
+  Route -->|"a doubt<br/>«¿qué es un JWT?»"| Side["<b>Side talk</b><br/>one small request"]
+  Route -->|"work, in together mode<br/>«agregá un test»"| Task["<b>Current conversation</b><br/>as if you had typed it"]
+
+  Task -->|"long reply"| Points["<b>Key points</b><br/>one small request"]
+
+  Order --> Mouth["<b>Mouth</b><br/>turns text into voice"]
+  Side --> Mouth
+  Points --> Mouth
+  Mouth --> Hear(["🔊 You hear it"])
+
+  classDef free fill:#d3f5dd,stroke:#1a7f37,color:#0b3d1a
+  classDef paid fill:#ffe5c2,stroke:#bc6c00,color:#4a2a00
+  class Ears,Route,Order,Mouth free
+  class Side,Task,Points paid
+```
+
+🟩 On your computer, no tokens · 🟧 Claude, uses tokens
+
+A short reply in together mode skips the key points and is read as it is.
+
+**The voice is free; the thinking is not.** The models that turn your voice into text and text into voice run on your computer, so no audio is sent to Claude and talking uses no tokens. Orders such as "silenciate" or "volvamos a la conversación" are recognized there too.
+
+Tokens are used when Claude has to think: to answer a doubt, to sum up a long reply, or to work on your task. Side talks stay out of the task, so they do not make its context longer. A doubt is sent with a short extract instead of the whole conversation: in one test, 883 tokens instead of about 87,000. See [What it costs](#what-it-costs).
+
 ## Install
 
 In Claude Code:
@@ -121,6 +153,7 @@ Listening, transcribing and speaking happen on your machine and use no tokens. T
 
 - Each automatic summary, after a reply of 400 characters or more while the pane is open: one small request with that reply only.
 - Each thing you say or ask in a side talk: one small request with the last reply, its key points and the side talk.
+- Its greetings and farewells: one request the first time you talk, and again only if you change Claude's output style or language. None with your own phrases.
 
 When that is not enough to answer, as with "what did we decide at the start?", the duck asks again with the whole conversation. That second request comes from the prompt cache when it is warm, takes longer, and costs more the longer the conversation is. To have it always read everything, turn on "Always read the whole conversation" in `/config`.
 
