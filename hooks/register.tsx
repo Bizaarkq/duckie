@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { Chat, Duck } from '../types'
 import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
-import { findChats, nameOf, parseChats, spokenChat } from './chats'
+import { findChats, nameOf, parseChats, spokenChat, waitingOf } from './chats'
 import {
   branchPrompt,
   DICTATED,
@@ -52,10 +52,11 @@ const START: Duck = {
   hasNews: false,
   problem: '',
   chats: null,
+  waiting: [],
 }
 
 const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
-  shape: 'duck-6',
+  shape: 'duck-7',
 })
 
 // Apart from the duck, so a frame of animation never races a real change.
@@ -65,6 +66,7 @@ const UNSPOKEN_MS = 6000
 // How a duck calls another: a note in the store both read.
 const CALL = 'call'
 const CALL_CHECK_MS = 1000
+const WAITING_CHECK_MS = 10_000
 // Long enough to open a chat that was not running.
 const CALL_LASTS_MS = 45_000
 const CHAT_STATE = { waiting: 'te espera', working: 'trabajando', idle: '' } as const
@@ -372,6 +374,22 @@ const showChats = async ($: EngineInterface): Promise<Chat[]> => {
   await set($, { chats })
 
   return chats
+}
+
+const seeWaiting = async ($: EngineInterface) => {
+  const { isOpen, waiting } = await read($, duck)
+
+  if (!isOpen) {
+    return
+  }
+
+  const json = await agents($)
+  const now = waitingOf(parseChats(json, sessionId))
+
+  // An unreadable list says nothing, and an equal one needs no redraw.
+  if (json !== '' && JSON.stringify(now) !== JSON.stringify(waiting)) {
+    await set($, { waiting: now })
+  }
 }
 
 /** Goes to the chat some words name, or shows them all when that is not clear. */
@@ -987,6 +1005,7 @@ const share = async ($: EngineInterface) => {
 const open = async ($: EngineInterface) => {
   await $.ui.open({ id: PANE, title: settings.name, columns: 52, rows: 18 })
   await set($, { isOpen: true })
+  void seeWaiting($)
 }
 
 export const register: Register = (on, options) => {
@@ -1005,6 +1024,7 @@ export const register: Register = (on, options) => {
     sessionId = await $.session.id()
     void identify($)
     $.clock.every(CALL_CHECK_MS, () => void answerCall($))
+    $.clock.every(WAITING_CHECK_MS, () => void seeWaiting($))
     const stored = await $.store.get('voice')
     voiceName =
       typeof stored === 'string' && VOICE_NAME.test(stored) ? stored : DEFAULT_VOICE
@@ -1020,6 +1040,7 @@ export const register: Register = (on, options) => {
       isWorking: false,
       ears: 'off',
       chats: null,
+      waiting: [],
     })
 
     if (e.isInteractive) {
@@ -1321,6 +1342,19 @@ export const register: Register = (on, options) => {
                 plain
                 label={point}
                 onPress={() => ask($, `Explícame este punto: ${point}`)}
+              />
+            ))}
+          </Box>
+        )}
+
+        {now.waiting.length > 0 && (
+          <Box flexDirection="column">
+            {now.waiting.map((chat, i) => (
+              <Button
+                key={`waiting-${chat.id}`}
+                hotkey={i === 0 ? 'n' : undefined}
+                label={`"${short(chat.name, 30)}" te necesita`}
+                onPress={() => goTo($, chat)}
               />
             ))}
           </Box>

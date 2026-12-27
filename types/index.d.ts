@@ -50,6 +50,8 @@ export type Duck = {
   problem: string
   /** The other chats to choose from, while they are shown. */
   chats: Chat[] | null
+  /** The other chats that wait for the person right now. */
+  waiting: Chat[]
 }
 
 declare module 'claude-code' {

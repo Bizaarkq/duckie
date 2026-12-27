@@ -58,6 +58,7 @@ const engine = (
     whole: [] as string[],
     models: [] as string[],
     tabs: [] as string[][],
+    agents: AGENTS,
     spoken: [] as string[],
     task: [] as string[],
     drafts: [] as string[],
@@ -140,7 +141,7 @@ const engine = (
     return {
       value: {
         exitCode: 0,
-        stdout: isList ? AGENTS : '',
+        stdout: isList ? seen.agents : '',
         stderr: '',
         isStdoutTruncated: false,
         isStderrTruncated: false,
@@ -718,4 +719,27 @@ test('a call to another chat is not its own', async ($, on) => {
 
 test('an old call opens no microphone', async ($, on) => {
   expect(await called($, on, 's1', -60_000)).toEqual([])
+})
+
+test('a live chat that waits gets its own button, until it no longer waits', async ($, on) => {
+  const { seen, clock } = engine(on, 'x', true)
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  await clock.settle()
+  // s3 is blocked too, but its process ended.
+  expect(await ui.find({ key: 'waiting-s3' })).toBeUndefined()
+
+  seen.agents = AGENTS.replace('"working"', '"blocked"')
+  await clock.advance(10_000)
+  await clock.settle()
+  expect((await ui.find({ key: 'waiting-s2' }))?.props.label).toBe('"Pagos con tarjeta" te necesita')
+  await ui.press({ key: 'waiting-s2' })
+  await clock.settle()
+  expect(seen.tabs[0]?.at(-1)).toBe('bbbbbbbb')
+
+  seen.agents = AGENTS
+  await clock.advance(10_000)
+  await clock.settle()
+  expect(await ui.find({ key: 'waiting-s2' })).toBeUndefined()
+  await ui.unmount()
 })

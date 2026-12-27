@@ -52,6 +52,13 @@ export const parseChats = (json: string, mine: string): Chat[] => {
     .slice(0, SHOWN)
 }
 
+/**
+ * The chats to call the person to. One that stopped long ago still says it is
+ * blocked, so only those with a live process count.
+ */
+export const waitingOf = (chats: readonly Chat[]): Chat[] =>
+  chats.filter(chat => chat.isRunning && chat.state === 'waiting').slice(0, 3)
+
 /** The chat's own title for this session, once it has one. */
 export const nameOf = (json: string, id: string): string => {
   try {
