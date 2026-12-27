@@ -515,7 +515,9 @@ test('every pose keeps its five rows, so the pane never jumps', () => {
   for (const mood of moods) {
     for (let tick = 0; tick < 12; tick += 1) {
       expect(drawDuck(mood, tick).length).toBe(5)
-      expect(Math.max(...drawDuck(mood, tick).map(row => row.length)) <= 12).toBe(true)
+      expect(drawDuck(mood, tick).every(row => row.length === 12)).toBe(true)
+      // The body never moves within them either.
+      expect(drawDuck(mood, tick)[4]?.trim()).toBe("`---'")
     }
   }
 

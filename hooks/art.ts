@@ -35,7 +35,6 @@ type Pose = {
   isTailUp?: boolean
   /** Two rows from the forehead up. */
   hat?: readonly [string, string]
-  isJumping?: boolean
 }
 
 const BARE = ['', '    __'] as const
@@ -80,7 +79,7 @@ const POSES: Record<Mood, readonly Pose[]> = {
   ],
   cheer: [
     { sign: ' !', wing: '^' },
-    { sign: '!!', wing: '^', isTailUp: true, isJumping: true },
+    { sign: '!!', wing: '^', isTailUp: true },
   ],
 }
 
@@ -94,18 +93,22 @@ export const isMoving = (mood: Mood, tick: number): boolean =>
   poseAt(mood, tick) !== poseAt(mood, tick + 1) &&
   drawDuck(mood, tick).join() !== drawDuck(mood, tick + 1).join()
 
-/** Five rows, always, so nothing below the duck moves. */
+const COLUMNS = 12
+
+/**
+ * Five rows of the same width, always, so nothing around the duck moves. An
+ * empty row would be drawn with no height: each is filled with spaces.
+ */
 export const drawDuck = (mood: Mood, tick: number): string[] => {
   const pose = poseAt(mood, tick)
   const [top, brow] = pose.hat ?? BARE
   const tail = pose.isTailUp ? ['/', '|'] : [' ', '/']
-  const duck = [
+
+  return [
+    top,
     brow,
     `${pose.sign ?? '  '}${pose.beak ?? '<'}(${pose.eye ?? 'o'} )___${tail[0]}`,
     `   ( .${pose.wing ?? '_'}> ${tail[1]}`,
     "    `---'",
-  ]
-
-  // A jump takes the row a hat would.
-  return pose.isJumping ? [...duck, "     ' '"] : [top, ...duck]
+  ].map(row => row.padEnd(COLUMNS))
 }
