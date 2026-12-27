@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Installs what Duckie needs to listen and talk, and one voice:
-#   setup.sh [voice]      default kokoro-dora
-# The first run downloads about 850 MB; another voice, 25 to 350 MB.
+#   setup.sh [voice] [language]
+# With no voice: one already here that speaks the language (es when not given),
+# else its lightest. The first run downloads about 500 MB, more with a bigger
+# voice: they go from 25 to 350 MB.
 # Everything goes under ~/.local/share/duckie: remove that folder to uninstall.
 set -euo pipefail
 
-voice="${1:-kokoro-dora}"
+voice="${1:-}"
+language="${2:-es}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${DUCKIE_HOME:-$HOME/.local/share/duckie}"
 release=https://github.com/k2-fsa/sherpa-onnx/releases/download
 
-if ! [[ "$voice" =~ ^([a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$ ]]; then
+if [ -n "$voice" ] && ! [[ "$voice" =~ ^([a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$ ]]; then
   echo "Not a voice name: $voice" >&2
   exit 1
 fi
@@ -18,6 +21,10 @@ fi
 for tool in node npm curl tar bzip2 sha256sum arecord aplay; do
   command -v "$tool" >/dev/null || { echo "Missing: $tool" >&2; exit 1; }
 done
+
+if [ -z "$voice" ]; then
+  voice="$(node "$here/catalog.mjs" choose "$language")"
+fi
 
 mkdir -p "$home/models/voices" "$home/runtime"
 work="$(mktemp -d "$home/download.XXXXXX")"

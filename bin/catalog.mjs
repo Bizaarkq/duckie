@@ -2,11 +2,21 @@
 //   catalog.mjs list [language]   names, one per line
 //   catalog.mjs installed         names on this machine
 //   catalog.mjs resolve <name>    folder, download URL and SHA-256
+//   catalog.mjs choose <language> one installed for it, else its lightest
+//   catalog.mjs language <text>   the code of a language: Español is es
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { folderOf, packed, packedFor, voicesIn } from './voices.mjs'
+import {
+  codeOf,
+  folderOf,
+  installedFor,
+  lightestFor,
+  packed,
+  packedFor,
+  voicesIn,
+} from './voices.mjs'
 
 const RELEASE =
   'https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models'
@@ -25,6 +35,7 @@ const assets = async () => {
 const download = asset => ({
   url: asset.browser_download_url,
   sha: asset.digest.replace('sha256:', ''),
+  size: asset.size,
 })
 
 const voices = async () =>
@@ -46,13 +57,31 @@ const find = async name => {
   return asset && download(asset)
 }
 
+const folders = () => {
+  const folder = join(HOME, 'models/voices')
+
+  return existsSync(folder) ? readdirSync(folder).sort() : []
+}
+
+const lightest = async language => {
+  const packs = (await assets()).filter(one => one.digest && !FILE.test(one.name))
+
+  return lightestFor([...(await voices()), ...packs], language)
+}
+
 const [action, wanted = ''] = process.argv.slice(2)
 
 try {
   if (action === 'installed') {
-    const folder = join(HOME, 'models/voices')
-    const names = existsSync(folder) ? readdirSync(folder) : []
-    console.log(names.sort().flatMap(voicesIn).join('\n'))
+    console.log(folders().flatMap(voicesIn).join('\n'))
+  } else if (action === 'choose') {
+    const name = installedFor(folders(), wanted) ?? (await lightest(wanted))
+    if (!name) throw new Error(`No voice speaks "${wanted}"`)
+    console.log(name)
+  } else if (action === 'language') {
+    const code = codeOf(wanted)
+    if (!code) throw new Error(`Unknown language: ${wanted}`)
+    console.log(code)
   } else if (action === 'list') {
     const names = (await voices()).map(voice => voice.name).sort()
     const mine = names.filter(name => name.startsWith(wanted))
@@ -62,7 +91,7 @@ try {
     if (!voice) throw new Error(`No voice called ${wanted}`)
     console.log(`${folderOf(wanted)} ${voice.url} ${voice.sha}`)
   } else {
-    throw new Error('Use: list [language] | installed | resolve <name>')
+    throw new Error('Use: list [language] | installed | resolve <name> | choose <language> | language <text>')
   }
 } catch (error) {
   console.error(error.message)

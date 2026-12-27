@@ -21,7 +21,7 @@ In Claude Code:
 /plugin install duckie --marketplace Bizaarkq/duckie
 ```
 
-Then set up listening and talking, once (about 850 MB to `~/.local/share/duckie`):
+Then set up listening and talking, once (about 500 MB to `~/.local/share/duckie`, more with a bigger voice):
 
 ```
 /duckie setup
@@ -74,10 +74,14 @@ It opens its beak and flaps while it talks, puts on a top hat to tell you a summ
 
 ## Choose a voice
 
+With none chosen, the setup downloads the lightest voice for your language, or none if you already have one that speaks it. The language is the one Claude answers in (`language` in its settings) unless you set "Voice language". The pane and the duck's own short phrases are in Spanish.
+
 ```
 /duckie voice es                    list the Spanish ones
 /duckie voice supertonic-f4         download it and use it
 ```
+
+Or write its name under "Voice" in `/config` and run `/duckie setup`. The last one you choose counts.
 
 | Voices | Languages | Samples |
 | --- | --- | --- |

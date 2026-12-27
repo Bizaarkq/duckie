@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -24,11 +24,17 @@
       "description": "Speak summaries and answers through the system's speech synthesizer.",
       "default": true
     },
+    "voiceName": {
+      "type": "string",
+      "title": "Voice",
+      "description": "Such as kokoro-dora or supertonic-f5; /duckie voice lists them, and /duckie setup downloads the one written here. Empty uses one you already have for your language, or downloads its lightest.",
+      "default": ""
+    },
     "language": {
       "type": "string",
       "title": "Voice language",
-      "description": "ISO code of the fallback system voice, such as es or en. The natural voice is Argentine Spanish.",
-      "default": "es"
+      "description": "Such as es, en or French. Empty uses Claude's own language setting, or Spanish when it has none.",
+      "default": ""
     },
     "rate": {
       "type": "number",

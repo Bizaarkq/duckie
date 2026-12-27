@@ -479,7 +479,7 @@ test('a new voice is installed, kept and used', async ($, on) => {
   await $.command.run({ ...COMMAND, args: 'voice en_US-amy-medium' })
   await clock.advance(1)
   await clock.settle()
-  expect(ran[0]?.at(-1)).toBe('en_US-amy-medium')
+  expect(ran[0]?.slice(-2)).toEqual(['en_US-amy-medium', 'es'])
   expect(seen.told.at(-1)?.type).toBe('say')
   const about = await $.command.run({ ...COMMAND, args: 'voice' })
   expect(about.text).toMatch(/Voz actual: en_US-amy-medium/)
@@ -769,4 +769,40 @@ test('a dismissed call stays away until that chat waits anew', async ($, on) => 
   await check()
   expect(await ui.find({ key: 'waiting-s2' })).toBeDefined()
   await ui.unmount()
+})
+
+test('with no voice chosen, setup leaves the choice to the language', async ($, on) => {
+  const { clock } = engine(on, 'x', true)
+  const ran: string[][] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.close', () => ({ value: undefined }))
+  on('process.spawn', async function* (_, e) {
+    ran.push([...e.argv])
+    yield { stream: 'stdout' as const, text: 'Ready: es_ES-x-low' }
+
+    return { value: { code: 0, signal: null } }
+  })
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'setup' })
+  await clock.advance(1)
+  await clock.settle()
+  expect(ran[0]?.slice(-2)).toEqual(['', 'es'])
+  const about = await $.command.run({ ...COMMAND, args: 'voice' })
+  expect(about.text).toMatch(/Voz actual: automática \(es\)/)
+})
+
+const voiceWith = async ($: TestEngine, on: On, voice: unknown) => {
+  engine(on, 'x', true, 'x', { voice })
+  await $.session.start(START)
+
+  return (await $.command.run({ ...COMMAND, args: 'voice' })).text
+}
+
+test('a voice kept by an earlier version still counts', async ($, on) => {
+  expect(await voiceWith($, on, 'kokoro-alex')).toMatch(/Voz actual: kokoro-alex/)
+})
+
+test('a setting changed after the command wins', async ($, on) => {
+  const kept = { name: 'kokoro-alex', setting: 'kokoro-dora' }
+  expect(await voiceWith($, on, kept)).toMatch(/Voz actual: automática/)
 })

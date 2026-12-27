@@ -18,7 +18,7 @@ import { createInterface } from 'node:readline'
 
 import { createFlock } from './flock.mjs'
 import { decibels, isEcho, isInterruption, isWords, sentences } from './speech.mjs'
-import { folderOf, packed } from './voices.mjs'
+import { folderOf, installedFor, packed, voicesIn } from './voices.mjs'
 
 const HOME = process.env.DUCKIE_HOME ?? join(homedir(), '.local/share/duckie')
 const MIC_RATE = 16_000
@@ -59,19 +59,17 @@ const fail = error => tell({ type: 'error', message: String(error?.message ?? er
 
 const models = join(HOME, 'models')
 const voices = join(models, 'voices')
-const wanted = word('voice', '')
 const language = word('language', 'es')
 
-/** The chosen voice, or whichever is installed. */
-const voiceFolder = () => {
-  const names = existsSync(voices) ? readdirSync(voices).sort() : []
-  const mine = folderOf(wanted)
-
-  return names.includes(mine) ? mine : (names[0] ?? 'none')
-}
+const folders = existsSync(voices) ? readdirSync(voices).sort() : []
+const chosen = word('voice', '')
+/** The chosen voice, else one that speaks the language, else any. */
+const wanted = folders.includes(folderOf(chosen))
+  ? chosen
+  : (installedFor(folders, language) ?? voicesIn(folders[0] ?? 'none')[0])
 
 const paths = {
-  voice: join(voices, voiceFolder()),
+  voice: join(voices, folderOf(wanted)),
   ears: join(models, 'ears'),
   vad: join(models, 'silero_vad.onnx'),
 }
@@ -104,7 +102,7 @@ const flock = createFlock({
 })
 
 const inVoice = file => join(paths.voice, file)
-const engine = voiceFolder()
+const engine = folderOf(wanted)
 // Another voice of the folder in use is as good as none being chosen.
 const sid = packed(wanted)?.pack === engine ? packed(wanted).sid : 0
 

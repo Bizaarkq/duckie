@@ -27,8 +27,7 @@ const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
 const NOT_INSTALLED =
-  'Para conversar por voz, usa /duckie setup (descarga unos 850 MB).'
-const DEFAULT_VOICE = 'kokoro-dora'
+  'Para conversar por voz, usa /duckie setup (descarga unos 500 MB o más, según la voz).'
 const VOICE_NAME = /^(?:[a-z]{2,3}_[A-Z]{2}|supertonic|kokoro)-[A-Za-z0-9_-]+$/
 const SAMPLES = 'https://rhasspy.github.io/piper-samples/'
 
@@ -111,7 +110,10 @@ type Settings = {
   name: string
   limit: number
   hasVoice: boolean
+  /** Empty follows Claude's. */
   language: string
+  /** Empty takes one installed for the language, or its lightest. */
+  voiceName: string
   rate: number
   pause: number
   minLevel: number
@@ -125,7 +127,10 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   name: String(options.name ?? '').trim() || 'Duckie',
   limit: pointLimit(options.points),
   hasVoice: options.voice !== false,
-  language: String(options.language ?? '').trim() || 'es',
+  language: String(options.language ?? '').trim(),
+  voiceName: VOICE_NAME.test(String(options.voiceName ?? '').trim())
+    ? String(options.voiceName).trim()
+    : '',
   rate: Math.round(Number(options.rate) || 0),
   pause: Number(options.pause) || 1,
   minLevel: Number(options.minLevel) || -45,
@@ -151,7 +156,8 @@ type Helper = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
 // The local process that listens and speaks, started when first needed.
 let helper: Helper | undefined
 let isHelperMissing = false
-let voiceName = DEFAULT_VOICE
+let voiceName = ''
+let language = 'es'
 // Where this duck works, to tell it from those of other sessions.
 let place = ''
 let sessionId = ''
@@ -215,7 +221,7 @@ const connect = async ($: EngineInterface): Promise<Helper | undefined> => {
         '--voice',
         voiceName,
         '--language',
-        settings.language.slice(0, 2),
+        language,
         '--session',
         sessionId,
         '--name',
@@ -573,7 +579,7 @@ const install = async ($: EngineInterface, name: string) => {
 
   try {
     const run = $.process.spawn({
-      argv: ['bash', `${$.plugin.root}/bin/setup.sh`, name],
+      argv: ['bash', `${$.plugin.root}/bin/setup.sh`, name, language],
     })
 
     for await (const { text } of run) {
@@ -594,9 +600,14 @@ const install = async ($: EngineInterface, name: string) => {
   }
 
   voiceName = name
-  await $.store.set('voice', name)
+
+  // One picked for the language is not kept, so a change of language picks anew.
+  if (name !== '') {
+    await $.store.set('voice', { name, setting: settings.voiceName })
+  }
+
   await restart($)
-  $.ui.toast(`Voz lista: ${name}`)
+  $.ui.toast(`Voz lista: ${/Ready: (\S+)/.exec(trail)?.[1] ?? name}`)
   await say($, `Hola, soy ${settings.name}. Esta es mi voz.`)
 }
 
@@ -618,21 +629,49 @@ const restart = async ($: EngineInterface) => {
   }
 }
 
-const aboutVoices = async ($: EngineInterface, language: string) => {
-  if (language !== '') {
-    const names = await catalog($, 'list', language)
+/** The last choice made: by command, or in `/config` if it changed since. */
+const chosenVoice = async ($: EngineInterface): Promise<string> => {
+  const stored = await $.store.get('voice')
+  // Before 0.13 only the name was kept.
+  const last = typeof stored === 'string' ? { name: stored, setting: '' } : stored
+
+  return typeof last === 'object' &&
+    last !== null &&
+    'name' in last &&
+    'setting' in last &&
+    last.setting === settings.voiceName &&
+    VOICE_NAME.test(String(last.name))
+    ? String(last.name)
+    : settings.voiceName
+}
+
+/** The setting, else the language Claude answers in, else the pane's own. */
+const spokenLanguage = async ($: EngineInterface): Promise<string> => {
+  const claudes = await $.settings.read({ key: 'language' }).catch(() => undefined)
+  const written = settings.language || (typeof claudes === 'string' ? claudes : '')
+
+  if (written === '') {
+    return 'es'
+  }
+
+  return (await catalog($, 'language', written).catch(() => undefined))?.[0] ?? 'es'
+}
+
+const aboutVoices = async ($: EngineInterface, wanted: string) => {
+  if (wanted !== '') {
+    const names = await catalog($, 'list', wanted)
 
     return names === undefined
       ? 'No pude leer el catálogo de voces.'
       : names.length === 0
-        ? `No hay voces para "${language}". Escúchalas en ${SAMPLES}`
+        ? `No hay voces para "${wanted}". Escúchalas en ${SAMPLES}`
         : `${names.join('\n')}\n\nElige una con /duckie voice <name>`
   }
 
   const mine = (await catalog($, 'installed')) ?? []
 
   return (
-    `Voz actual: ${voiceName}\nInstaladas: ${mine.join(', ') || 'ninguna'}\n` +
+    `Voz actual: ${voiceName || `automática (${language})`}\nInstaladas: ${mine.join(', ') || 'ninguna'}\n` +
     `Escucha el catálogo: ${SAMPLES}\n` +
     'Lista por idioma: /duckie voice es\nCambia de voz: /duckie voice <name>'
   )
@@ -692,7 +731,7 @@ const robotSay = async ($: EngineInterface, text: string) => {
   isRobotSpeaking = true
   const spoken = await $.process
     .run(
-      ['spd-say', '-w', '-l', settings.language, '-r', String(settings.rate), '--', text],
+      ['spd-say', '-w', '-l', language, '-r', String(settings.rate), '--', text],
       { timeoutMs: SPEECH_LIMIT_MS },
     )
     .catch(() => undefined)
@@ -1049,9 +1088,8 @@ export const register: Register = (on, options) => {
     void identify($)
     $.clock.every(CALL_CHECK_MS, () => void answerCall($))
     $.clock.every(WAITING_CHECK_MS, () => void seeWaiting($))
-    const stored = await $.store.get('voice')
-    voiceName =
-      typeof stored === 'string' && VOICE_NAME.test(stored) ? stored : DEFAULT_VOICE
+    voiceName = await chosenVoice($)
+    language = await spokenLanguage($)
     // A reload loses the request and the microphone, which only the person opens.
     await set($, {
       isThinking: false,
@@ -1138,7 +1176,10 @@ export const register: Register = (on, options) => {
       const name = wanted?.[1] ?? voiceName
       $.clock.after(0, () => void install($, name))
 
-      return told(`Preparando la voz ${name}. Te aviso cuando esté lista.`)
+      return told(
+        `Preparando ${name === '' ? `una voz ligera (${language})` : `la voz ${name}`}. ` +
+          'Te aviso cuando esté lista.',
+      )
     }
 
     if (wanted) {
