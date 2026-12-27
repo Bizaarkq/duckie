@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.26.1",
+  "version": "0.26.2",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
