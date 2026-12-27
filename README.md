@@ -88,10 +88,12 @@ If noises interrupt the duck, or it misses you, compare the level the pane shows
 
 Listening, transcribing and speaking happen on your machine and use no tokens. These do, on top of the task's own work:
 
-- Each automatic summary, after a reply of 400 characters or more while the pane is open: one request.
-- Each thing you say or ask in a side talk: one request.
+- Each automatic summary, after a reply of 400 characters or more while the pane is open: one small request with that reply only.
+- Each thing you say or ask in a side talk: one small request with the last reply, its key points and the side talk.
 
-Each one reads the conversation so far, from the prompt cache when it is warm, so a long conversation costs more per question. Working together costs what typing the same messages would, plus those summaries. Close the pane to stop them.
+When that is not enough to answer, as with "what did we decide at the start?", the duck asks again with the whole conversation. That second request comes from the prompt cache when it is warm, takes longer, and costs more the longer the conversation is. To have it always read everything, turn on "Always read the whole conversation" in `/config`.
+
+Working together costs what typing the same messages would, plus the summaries. Close the pane to stop them.
 
 ## Privacy and safety
 

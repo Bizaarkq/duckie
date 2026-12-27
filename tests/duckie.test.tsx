@@ -6,6 +6,7 @@ import { decibels, isEcho, isInterruption, isWords, sentences } from '../bin/spe
 import { drawDuck, isAnimated, moodOf } from '../hooks/art'
 import type { Mood } from '../hooks/art'
 import {
+  mayNeedAll,
   parsePoints,
   pointLimit,
   speakable,
@@ -36,9 +37,16 @@ const LONG = 'The login now validates the token. '.repeat(20)
  * Stands for the engine, recording what reaches the model, voice and task.
  * The voice helper is there only when asked for; `hear` speaks for it.
  */
-const engine = (on: On, reply: string, hasHelper = false) => {
+const engine = (
+  on: On,
+  reply: string,
+  hasHelper = false,
+  lightReply = reply,
+) => {
   const seen = {
     forks: [] as string[],
+    /** Which of those read the whole conversation. */
+    whole: [] as string[],
     spoken: [] as string[],
     task: [] as string[],
     drafts: [] as string[],
@@ -70,13 +78,13 @@ const engine = (on: On, reply: string, hasHelper = false) => {
 
     return { isFilled: true }
   })
-  const answer = (prompt: string) => {
+  const answer = (prompt: string, text = reply) => {
     seen.forks.push(prompt)
 
     return {
       value: {
         isAnswered: true as const,
-        text: reply,
+        text,
         usage: {
           input_tokens: 1,
           output_tokens: 1,
@@ -86,8 +94,21 @@ const engine = (on: On, reply: string, hasHelper = false) => {
       },
     }
   }
-  on('model.fork', (_, e) => answer(e.prompt))
-  on('model.complete', (_, e) => answer(e.prompt))
+  on('session.model', () => ({ value: 'test-model' }))
+  on('model.fork', (_, e) => {
+    seen.whole.push(e.prompt)
+
+    return answer(e.prompt)
+  })
+  on('model.complete', (_, e) => {
+    if (e.from) {
+      seen.whole.push(e.prompt)
+
+      return answer(e.prompt)
+    }
+
+    return answer(e.prompt, /They now ask/.test(e.prompt) ? lightReply : reply)
+  })
   on('process.run', (_, e) => {
     seen.spoken.push(e.argv.at(-1) ?? '')
 
@@ -505,4 +526,45 @@ test('the top hat stays on while a summary is told', async ($, on) => {
   await hear({ type: 'spoken', id: 1 })
   expect(await ui.find({ type: 'Text', text: /_\|__\|_/ })).toBeUndefined()
   await ui.unmount()
+})
+
+const askAfterReport = async ($: TestEngine, question: string) => {
+  await $.session.start(START)
+  await $.turn.complete(finished(LONG))
+  await $.command.run({ ...COMMAND, args: question })
+}
+
+test('a summary and a question leave the conversation unread', async ($, on) => {
+  const { seen, clock } = engine(on, 'Un sello.', true)
+  await askAfterReport($, '¿Qué es una firma?')
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.whole).toEqual([])
+  expect(seen.forks.at(-1)).toMatch(/Last report:/)
+  expect(seen.told.some(one => one.text === 'Un sello.')).toBe(true)
+})
+
+test('a question the extract cannot answer reads it all, unspoken until then', async ($, on) => {
+  const { seen, clock } = engine(on, 'Elegimos Go.', true, 'NEED_FULL_CONVERSATION')
+  await askAfterReport($, '¿Qué decidimos al principio?')
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.whole.length).toBe(1)
+  const said = seen.told.filter(one => one.type === 'say').map(one => one.text)
+  expect(said).toContain('Elegimos Go.')
+  expect(said.join()).not.toMatch(/NEED/)
+})
+
+test('the setting always reads it all', { options: { fullContext: true } }, async ($, on) => {
+  const { seen, clock } = engine(on, 'Un sello.', true)
+  await askAfterReport($, '¿Qué es una firma?')
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.whole.length).toBe(seen.forks.length)
+  expect(seen.whole.length > 0).toBe(true)
+})
+
+test('a reply is held only while it may be asking for everything', () => {
+  expect(['', 'NEED', ' NEED_FULL_CONVERSATION.'].map(mayNeedAll)).toEqual([true, true, true])
+  expect(['Necesitas', 'No.'].map(mayNeedAll)).toEqual([false, false])
 })

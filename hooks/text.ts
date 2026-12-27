@@ -87,6 +87,20 @@ const HASTE =
   'investigating. Use the language the person writes in. Plain text only, no ' +
   'markdown, since it is read aloud.'
 
+/** What a light question answers when it cannot be answered from its extract. */
+export const NEEDS_ALL = 'NEED_FULL_CONVERSATION'
+
+const ONLY_EXTRACT =
+  `You see only an extract of a longer conversation, below. If answering well ` +
+  `needs something from that conversation that is not in the extract, such as an ` +
+  `earlier decision, file or result, reply with exactly ${NEEDS_ALL} and nothing ` +
+  `else: you will then be shown all of it. Never guess, and never tell the person ` +
+  `that something is missing. General knowledge needs no more than the extract.`
+
+/** Whether a reply, whole or still arriving, may be asking for everything. */
+export const mayNeedAll = (reply: string): boolean =>
+  NEEDS_ALL.startsWith(reply.trim().slice(0, NEEDS_ALL.length))
+
 export const summaryPrompt = (report: string, limit: number): string =>
   `[Side channel, not part of the task] Sum up what was just done or found for ` +
   `someone overwhelmed by long reports. Write at most ${limit} key points, fewer ` +
@@ -99,6 +113,7 @@ export const branchPrompt = (
   branch: readonly Exchange[],
   points: readonly string[],
   report: string,
+  isExtract = false,
 ): string => {
   const told = points.map((point, i) => `${i + 1}. ${point}`).join('\n')
   const said = branch
@@ -110,7 +125,11 @@ export const branchPrompt = (
     `the person understand. Do not continue the task. Explain simply, defining ` +
     `terms they may not know, in at most 3 short sentences and 60 words; they ` +
     `can ask for more. This is a spoken conversation, so talk naturally, ` +
-    `without lists, and allow for words the transcription got wrong. If this conversation does not hold the answer, say so. ${HASTE}` +
+    `without lists, and allow for words the transcription got wrong. ` +
+    (isExtract
+      ? ONLY_EXTRACT
+      : 'If this conversation does not hold the answer, say so.') +
+    ` ${HASTE}` +
     (report ? `\n\nLast report:\n${report}` : '') +
     (told ? `\n\nKey points you gave them:\n${told}` : '') +
     (said ? `\n\nThis side talk so far:\n${said}` : '') +

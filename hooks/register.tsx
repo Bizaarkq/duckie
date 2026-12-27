@@ -9,6 +9,7 @@ import {
   DICTATED,
   handover,
   MAX_POINTS,
+  mayNeedAll,
   parsePoints,
   pointLimit,
   speakable,
@@ -18,6 +19,9 @@ import {
 } from './text'
 
 const PANE = 'duckie'
+// A light request carries only what it needs, never the conversation. The cap
+// leaves room for models that always think.
+const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 // A shorter reply is its own summary: not worth a model call.
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
@@ -93,6 +97,7 @@ type Settings = {
   pause: number
   minLevel: number
   isAnimated: boolean
+  readsAll: boolean
 }
 
 const settingsFrom = (options: PluginOptions): Settings => ({
@@ -104,6 +109,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   pause: Number(options.pause) || 1,
   minLevel: Number(options.minLevel) || -45,
   isAnimated: options.animation !== false,
+  readsAll: options.fullContext === true,
 })
 
 // Set by `register`, which runs again whenever a setting changes.
@@ -613,9 +619,11 @@ const summarize = async ($: EngineInterface) => {
   forget()
   const mine = request
   await set($, { isThinking: true, problem: '' })
-  const reply = await $.model
-    .fork({ prompt: summaryPrompt(report, settings.limit) })
-    .catch(() => undefined)
+  const prompt = summaryPrompt(report, settings.limit)
+  const reply = await (settings.readsAll
+    ? $.model.fork({ prompt })
+    : $.model.complete({ ...LIGHT, model: await $.session.model(), prompt })
+  ).catch(() => undefined)
 
   if (mine !== request) {
     return
@@ -676,13 +684,43 @@ const ask = async ($: EngineInterface, said: string) => {
     }
   }
 
-  try {
-    for await (const { text } of $.model.stream({ from: {}, prompt }, { signal })) {
-      if (mine !== request) {
-        return
+  // Most questions are about what was just said: the extract is enough.
+  if (!settings.readsAll && (report !== '' || branch.length > 0)) {
+    let held = ''
+
+    try {
+      const light = {
+        ...LIGHT,
+        model: await $.session.model(),
+        prompt: branchPrompt(question, branch, points, report, true),
       }
 
-      await take(text)
+      for await (const { text } of $.model.stream(light, { signal })) {
+        if (mine !== request) {
+          return
+        }
+
+        held += text
+
+        // Nothing is said while it may still be asking for everything.
+        if (!mayNeedAll(held)) {
+          await take(answer === '' ? held : text)
+        }
+      }
+    } catch {
+      // The whole conversation, next, may still answer.
+    }
+  }
+
+  try {
+    if (answer === '' && mine === request) {
+      for await (const { text } of $.model.stream({ from: {}, prompt }, { signal })) {
+        if (mine !== request) {
+          return
+        }
+
+        await take(text)
+      }
     }
   } catch {
     // Before the task's first turn there is no conversation to continue.
