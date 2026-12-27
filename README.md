@@ -17,6 +17,8 @@ Current conversation › What is a JWT? › And who signs it?
 ```
 
 > **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane is in English. The duck speaks the language Claude does, and takes spoken orders in English and Spanish.
+>
+> **Experimental.** "Hands free" and the voice filter are new and off by default. The filter has only been measured with synthetic voices. Whenever the microphone is open, a voice saying the whole phrase can allow a permission: mind who else is around.
 
 ## How it works
 
