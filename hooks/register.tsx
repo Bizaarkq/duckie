@@ -1074,7 +1074,9 @@ const awaitAsk = async ($: EngineInterface, ask: Ask, isOver: Promise<unknown>) 
   }
 }
 
+/** Whether Claude's prompts may be answered aloud: only for who chose hands free. */
 const isByVoice = (now: Duck): boolean =>
+  settings.isHandsFree &&
   now.ears !== 'off' && (now.isListening || now.ears === 'standby')
 
 /** The part of a tool's input that says what it will do. */
@@ -2353,7 +2355,17 @@ export const register: Register = (on, options) => {
     }
 
     try {
-      if (!isByVoice(await set($, { isAsking: true }))) {
+      const now = await set($, { isAsking: true })
+
+      if (!isByVoice(now)) {
+        if (now.isPairing) {
+          const lines = linesIn(language)
+          const asked = e.questions
+            .map(one => `${one.question} ${one.options.map(o => o.label).join(`, ${lines.or} `)}.`)
+            .join(' ')
+          $.clock.after(0, () => void say($, `${lines.choose} ${asked}`))
+        }
+
         return await next(e)
       }
 
@@ -2376,7 +2388,9 @@ export const register: Register = (on, options) => {
 
     // Only what still reaches the person: a hook may have decided already.
     if (answer.decision === undefined && e.tool_name !== 'AskUserQuestion') {
-      if (isByVoice(await set($, { isAsking: true }))) {
+      const now = await set($, { isAsking: true })
+
+      if (isByVoice(now)) {
         const said = await askPermission($, e.tool_name, e.tool_input, next.signal).catch(
           () => void say($, linesIn(language).permission(e.tool_name)),
         )
@@ -2386,6 +2400,8 @@ export const register: Register = (on, options) => {
 
           return { ...answer, decision: { behavior: said } }
         }
+      } else if (now.isPairing) {
+        $.clock.after(0, () => void say($, linesIn(language).permission(e.tool_name)))
       }
     }
 

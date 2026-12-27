@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.26.0",
+  "version": "0.26.1",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -45,7 +45,7 @@
     "handsFree": {
       "type": "boolean",
       "title": "Hands free",
-      "description": "For talking without ever touching the keyboard. The microphone opens with the session and, instead of closing, rests until you say hello and the duck's name. Resting, it transcribes on your computer what it hears to know if you called, and drops the rest.",
+      "description": "For talking without ever touching the keyboard. Claude's permissions and questions can be answered aloud, by any voice unless the voice filter is on. The microphone opens with the session and, instead of closing, rests until you say hello and the duck's name. Resting, it transcribes on your computer what it hears to know if you called, and drops the rest.",
       "default": false
     },
     "voiceFilter": {

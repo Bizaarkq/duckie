@@ -18,7 +18,7 @@ Current conversation › What is a JWT? › And who signs it?
 
 > **Beta.** Talking needs Linux with Node 18 or later, and has been tried on one machine. The pane is in English. The duck speaks the language Claude does, and takes spoken orders in English and Spanish.
 >
-> **Experimental.** "Hands free" and the voice filter are new and off by default. The filter has only been measured with synthetic voices. Whenever the microphone is open, a voice saying the whole phrase can allow a permission: mind who else is around.
+> **Experimental.** "Hands free" and the voice filter are new and off by default. The filter has only been measured with synthetic voices. With "Hands free" on, any voice saying the whole phrase can allow a permission unless the filter is on: mind who else is around.
 
 ## How it works
 
@@ -159,7 +159,7 @@ Turn on "Hands free" in `/config` once, and from then on your voice is enough:
 - **Permissions are answered aloud.** The duck tells you which tool Claude wants to use and on what. Say "yes, allow it" ("sí, permitilo") or "no". A "yes" alone does not allow anything, since it may be meant for someone else. It allows that one time only.
 - **So are Claude's questions.** Say the number, the name of the option, or "my answer is" ("mi respuesta es") and your own words.
 
-"Repeat that" ("repetilo") tells it again. The dialog stays on screen all the while, so the keyboard works too. Permissions and questions are answered aloud whenever the microphone is open, hands free or not.
+"Repeat that" ("repetilo") tells it again. The dialog stays on screen all the while, so the keyboard works too. With "Hands free" off, the duck only tells you that Claude waits for you on screen.
 
 While it rests, Duckie transcribes the start of what it hears to know if you called it, on your computer. The rest is dropped: it is not shown, kept or sent. Your system shows the microphone in use all that time. With several sessions open, one of them has it.
 
@@ -311,7 +311,7 @@ Working together costs what typing the same messages would, plus the summaries. 
 
 - The microphone opens only when you ask, shows as open in the pane, and closes after 3 minutes without speech, saying so. With "Hands free" on, which is off unless you choose it, it opens with the session and rests instead of closing.
 - Audio is never stored and never leaves your machine. The transcribed text goes to Claude, and that includes other people talking nearby.
-- A permission can be allowed by any voice the microphone hears saying the whole phrase, unless the [voice filter](#only-your-voice) is on, and even then a recording of yours can pass. Mind that with others around.
+- With "Hands free" on, a permission can be allowed by any voice the microphone hears saying the whole phrase, unless the [voice filter](#only-your-voice) is on, and even then a recording of yours can pass. Mind that with others around.
 - While working together, the task acts on what it hears under your session's permission mode. Avoid bypass mode for anything delicate.
 - Side talks have no tools: the duck answers from the conversation and reads no files.
 

@@ -25,6 +25,8 @@ import {
   spokenOrder,
 } from '../hooks/text'
 
+const HANDS_FREE = { handsFree: true }
+
 type TestEngine = Parameters<TestBody>[0]
 
 const PANE = {
@@ -1666,7 +1668,7 @@ const lastSaid = (told: { type: string; text?: string }[]) =>
   told.findLast(one => one.type === 'say')?.text
 const RM = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -r dist' } }
 
-test('a permission is told and answered aloud, and a bare yes is not enough', async ($, on) => {
+test('a permission is told and answered aloud, and a bare yes is not enough', { options: HANDS_FREE }, async ($, on) => {
   on('classic.PermissionRequest', () => ({}))
   const { seen, clock, say } = await talking($, on, 'x')
   await say('Trabajemos juntos')
@@ -1691,7 +1693,7 @@ test('a permission is told and answered aloud, and a bare yes is not enough', as
   expect(seen.task).toEqual([])
 })
 
-test('two permissions are told one after the other', async ($, on) => {
+test('two permissions are told one after the other', { options: HANDS_FREE }, async ($, on) => {
   on('classic.PermissionRequest', () => ({}))
   const { seen, clock, say } = await talking($, on, 'x')
   const first = $.classic.PermissionRequest(RM as never)
@@ -1706,7 +1708,7 @@ test('two permissions are told one after the other', async ($, on) => {
   expect((await second).decision).toEqual({ behavior: 'allow' })
 })
 
-test('a permission answered on screen stops waiting for the voice', async ($, on) => {
+test('a permission answered on screen stops waiting for the voice', { options: HANDS_FREE }, async ($, on) => {
   on('classic.PermissionRequest', () => ({}))
   on('classic.PostToolUse', () => ({}))
   const { clock, say, seen } = await talking($, on, 'Un comando.')
@@ -1728,7 +1730,7 @@ test('with the microphone off, a permission is left to the screen', async ($, on
   expect(seen.told).toEqual([])
 })
 
-test('questions are answered aloud, one after another', async ($, on) => {
+test('questions are answered aloud, one after another', { options: HANDS_FREE }, async ($, on) => {
   on('tool.call', { tool: 'AskUserQuestion' }, () => new Promise<never>(() => {}))
   const { seen, clock, say } = await talking($, on, 'x')
   const option = (label: string) => ({ label, description: '' })
@@ -1747,7 +1749,6 @@ test('questions are answered aloud, one after another', async ($, on) => {
   expect(result.answers).toEqual({ 'Which base?': 'SQLite', 'Which tests?': 'Unit, Browser' })
 })
 
-const HANDS_FREE = { handsFree: true }
 
 test('hands free, it rests until called and never closes', { options: HANDS_FREE }, async ($, on) => {
   const { seen, clock, hear } = engine(on, 'Un doble.', true)
@@ -1964,7 +1965,7 @@ test('after a setting reloads it, the microphone opens again', async ($, on) => 
 
 const PERMIT = { type: 'heard', text: 'Sí, permitilo', level: -20 }
 
-test('with the filter, only a sure match allows, and any one denies', { options: FILTER }, async ($, on) => {
+test('with the filter, only a sure match allows, and any one denies', { options: { ...FILTER, ...HANDS_FREE } }, async ($, on) => {
   const { seen, open, hear, settle } = await filtering($, on)
   await open()
   const first = $.classic.PermissionRequest(RM as never)
@@ -2069,11 +2070,38 @@ test('setup downloads the voice model when the filter is on', { options: FILTER 
   expect(ran[0]?.slice(-2)).toEqual(['en', 'filter'])
 })
 
-test('a permission asked while learning stops the learning', async ($, on) => {
+test('a permission asked while learning stops the learning', { options: HANDS_FREE }, async ($, on) => {
   const { open, hear, told, settle } = await filtering($, on)
   await open()
   await hear({ type: 'enrol', step: 1, total: 6, style: 'normal' })
   void $.classic.PermissionRequest(RM as never)
   await settle()
   expect(told('enrol')).toEqual([{ type: 'enrol', on: false }])
+})
+
+test('without hands free, permissions and questions are only for the screen', async ($, on) => {
+  on('classic.PermissionRequest', () => ({}))
+  const onScreen = { questions: [], answers: { 'Which base?': 'Postgres' } }
+  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: onScreen }) as never)
+  const { seen, clock, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  const answer = await $.classic.PermissionRequest(RM as never)
+  await clock.advance(1)
+  await clock.settle()
+  expect(answer.decision).toBeUndefined()
+  expect(lastSaid(seen.told)).toBe('I need your permission on screen to use Bash.')
+  await $.tool.call({
+    tool: 'AskUserQuestion',
+    questions: [
+      {
+        question: 'Which base?',
+        header: 'Base',
+        multiSelect: false,
+        options: [{ label: 'Postgres', description: '' }, { label: 'SQLite', description: '' }],
+      },
+    ],
+  } as never)
+  await clock.advance(1)
+  await clock.settle()
+  expect(lastSaid(seen.told)).toBe('I need you to choose on screen. Which base? Postgres, or SQLite.')
 })

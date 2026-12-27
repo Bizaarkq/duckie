@@ -12,6 +12,8 @@ export type Lines = {
   goAhead: string
   stopped: string
   nothingRunning: string
+  choose: string
+  or: string
   permission: (tool: string) => string
   /** The same when it can be answered aloud: `what` is what the tool will do. */
   mayI: (tool: string, what: string) => string
@@ -74,6 +76,8 @@ export const ENGLISH: Lines = {
   goAhead: 'Go ahead.',
   stopped: 'Done, I stopped it.',
   nothingRunning: 'Nothing is running.',
+  choose: 'I need you to choose on screen.',
+  or: 'or',
   permission: tool => `I need your permission on screen to use ${tool}.`,
   mayI: (tool, what) => `Claude asks for permission to use ${tool}${what === '' ? '' : `: ${what}`}.`,
   howToAllow: 'Say "yes, allow it", or "no".',
@@ -141,6 +145,8 @@ const SPANISH: Lines = {
   goAhead: 'Contame.',
   stopped: 'Listo, paré.',
   nothingRunning: 'No hay nada en marcha.',
+  choose: 'Necesito que elijas en pantalla.',
+  or: 'o',
   permission: tool => `Necesito tu permiso en pantalla para usar ${tool}.`,
   mayI: (tool, what) => `Claude pide permiso para usar ${tool}${what === '' ? '' : `: ${what}`}.`,
   howToAllow: 'Decí "sí, permitilo", o "no".',
