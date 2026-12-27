@@ -45,7 +45,7 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 
 It greets you when the microphone is open: talk from then on. There is nothing to press: it answers when you pause. Talk over it to interrupt it.
 
-It says goodbye when you press "Parar" or say "chau", but not when you say "callate". Both phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Greeting" and "Farewell" in `/config`.
+It says goodbye when you press "Parar" or say "chau", and has an answer for "callate" too. These phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Phrases" to `custom` in `/config` and write them in the three fields below it.
 
 ## Things to say
 

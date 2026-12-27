@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -30,17 +30,33 @@
       "description": "Such as kokoro-dora or supertonic-f5; /duckie voice lists them, and /duckie setup downloads the one written here. Empty uses one you already have for your language, or downloads its lightest.",
       "default": ""
     },
+    "phrases": {
+      "type": "string",
+      "title": "Phrases",
+      "description": "persona: greets and parts in the manner of Claude's output style. custom: says the three phrases below.",
+      "options": [
+        "persona",
+        "custom"
+      ],
+      "default": "persona"
+    },
     "greeting": {
       "type": "string",
       "title": "Greeting",
-      "description": "What the duck says when its microphone opens. Empty lets it speak in the manner of Claude's output style.",
-      "default": ""
+      "description": "With custom phrases: said when the microphone opens.",
+      "default": "¡Hola! Te escucho."
     },
     "farewell": {
       "type": "string",
       "title": "Farewell",
-      "description": "What the duck says when you close the talk. Empty lets it speak in the manner of Claude's output style.",
-      "default": ""
+      "description": "With custom phrases: said when you close the talk.",
+      "default": "¡Hasta luego! Aquí estaré."
+    },
+    "quiet": {
+      "type": "string",
+      "title": "When told to be quiet",
+      "description": "With custom phrases: said when you tell it to shut up, before it does.",
+      "default": "Bueno, cierro el pico."
     },
     "language": {
       "type": "string",

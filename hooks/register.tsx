@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { Chat, Duck } from '../types'
 import { drawDuck, isAnimated, isMoving, moodOf } from './art'
 import type { Mood } from './art'
-import { isGoodbye, mannersPrompt, parseManners, PLAIN_MANNERS } from './manners'
+import { isGoodbye, mannersPrompt, ownManners, parseManners, PLAIN_MANNERS } from './manners'
 import type { Manners } from './manners'
 import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
@@ -113,9 +113,8 @@ type Settings = {
   name: string
   limit: number
   hasVoice: boolean
-  /** Fixed words; empty takes them from Claude's output style. */
-  greeting: string
-  farewell: string
+  /** The person's own phrases, instead of the output style's. */
+  hasOwnPhrases: boolean
   /** Empty follows Claude's. */
   language: string
   /** Empty takes one installed for the language, or its lightest. */
@@ -133,8 +132,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   name: String(options.name ?? '').trim() || 'Duckie',
   limit: pointLimit(options.points),
   hasVoice: options.voice !== false,
-  greeting: String(options.greeting ?? '').trim(),
-  farewell: String(options.farewell ?? '').trim(),
+  hasOwnPhrases: options.phrases === 'custom',
   language: String(options.language ?? '').trim(),
   voiceName: VOICE_NAME.test(String(options.voiceName ?? '').trim())
     ? String(options.voiceName).trim()
@@ -338,7 +336,7 @@ const obey = async ($: EngineInterface, news: News) => {
       isGreetingDue = false
 
       if (!isSpeaking || isLeaving) {
-        await say($, settings.greeting || (await oneOf($, manners.hello)))
+        await say($, await oneOf($, manners.hello))
       }
     }
   } else if (news.type === 'hearing') {
@@ -535,7 +533,7 @@ const follow = async ($: EngineInterface, text: string) => {
   } else if (order === 'cancel' || (order === 'stop' && aim === 'task' && turn !== undefined)) {
     await cancel($)
   } else if (order === 'stop') {
-    await (isGoodbye(text) ? leave($) : stop($))
+    await leave($, isGoodbye(text) ? 'bye' : 'quiet')
   } else if (order === 'do' && aim === 'branch' && branch.length > 0) {
     await pair($)
     // Not awaited here or below: the next words must be heard meanwhile.
@@ -930,16 +928,15 @@ const isManners = (value: unknown): value is Manners & { key: string } =>
   value !== null &&
   'key' in value &&
   'hello' in value &&
-  'bye' in value
+  'bye' in value &&
+  'quiet' in value
 
 /**
  * Greets and parts in the manner of Claude's output style. Written by the model
  * once and kept, so it costs nothing after and is there at once.
  */
 const learnManners = async ($: EngineInterface) => {
-  const isFixed = settings.greeting !== '' && settings.farewell !== ''
-
-  if (hasManners || isFixed || !settings.hasVoice) {
+  if (hasManners || settings.hasOwnPhrases || !settings.hasVoice) {
     return
   }
 
@@ -1145,13 +1142,13 @@ const clearBox = async ($: EngineInterface, sent: string) => {
   }
 }
 
-/** Stops, and says goodbye when that ends a talk. */
-const leave = async ($: EngineInterface) => {
+/** Stops, with a last word when that ends a talk. */
+const leave = async ($: EngineInterface, last: 'bye' | 'quiet' = 'bye') => {
   const { isListening } = await read($, duck)
   await stop($)
 
   if (isListening) {
-    await say($, settings.farewell || (await oneOf($, manners.bye)))
+    await say($, await oneOf($, manners[last]))
     isLeaving = true
   }
 }
@@ -1203,6 +1200,7 @@ const open = async ($: EngineInterface) => {
 
 export const register: Register = (on, options) => {
   settings = settingsFrom(options)
+  manners = settings.hasOwnPhrases ? ownManners(options) : PLAIN_MANNERS
   const { name, limit, hasVoice } = settings
   const isSiuuu = limit === MAX_POINTS
 

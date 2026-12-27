@@ -855,12 +855,13 @@ test('a goodbye is told apart from a request for silence', () => {
 })
 
 test('only well-formed greetings and farewells are taken', () => {
-  expect(parseManners('HELLO: ¡Dale, te escucho!\n**BYE:** ¡Nos vemos!')).toEqual({
+  expect(parseManners('HELLO: ¡Dale, te escucho!\n**BYE:** ¡Nos vemos!\nQUIET: Ya, ya.')).toEqual({
     hello: ['¡Dale, te escucho!'],
     bye: ['¡Nos vemos!'],
+    quiet: ['Ya, ya.'],
   })
-  expect(parseManners('HELLO: Hola.')).toBeUndefined()
-  expect(parseManners(`HELLO: Hola.\nBYE: ${'x'.repeat(200)}`)).toBeUndefined()
+  expect(parseManners('HELLO: Hola.\nBYE: Chau.')).toBeUndefined()
+  expect(parseManners(`HELLO: Hola.\nQUIET: Ya.\nBYE: ${'x'.repeat(200)}`)).toBeUndefined()
 })
 
 test('it says goodbye after closing the microphone, if it was talking', async ($, on) => {
@@ -884,12 +885,13 @@ test('it says goodbye after closing the microphone, if it was talking', async ($
   await hear({ type: 'listening' })
   await hear({ type: 'heard', text: '¡Callate!' })
   await clock.settle()
-  expect(seen.told.at(-1)).toEqual({ type: 'listen', on: false })
+  expect(seen.told.at(-2)).toEqual({ type: 'listen', on: false })
+  expect(seen.told.at(-1)?.text).toBe('Bueno, cierro el pico.')
   await ui.unmount()
 })
 
 test('the manners of the output style are written once and kept', async ($, on) => {
-  const lines = 'HELLO: ¡Dale, te escucho!\nBYE: ¡Nos vemos, loco!'
+  const lines = 'HELLO: ¡Dale, te escucho!\nBYE: ¡Nos vemos, loco!\nQUIET: Ya, ya.'
   const { seen, clock, hear } = engine(on, lines, true)
   on('settings.read', () => ({ value: { outputStyle: 'Pirate' } }))
   on('env.get', () => ({ value: '/home/x' }))
@@ -914,5 +916,33 @@ test('the manners of the output style are written once and kept', async ($, on) 
   const asked = seen.forks.filter(prompt => /HELLO/.test(prompt))
   expect(asked.length).toBe(1)
   expect(asked[0]).toMatch(/Talk like a pirate/)
+  await ui.unmount()
+})
+
+const OWN = { phrases: 'custom', greeting: 'Hable.', quiet: 'Vamos cerrando el papoi.', farewell: '' }
+
+test('custom phrases are said as written, with no request', { options: OWN }, async ($, on) => {
+  const { seen, clock, hear } = engine(on, 'x', true)
+  on('settings.read', () => ({ value: { outputStyle: 'Pirate' } }))
+  await $.session.start(START)
+  const ui = await $.ui.mount(PANE)
+  const talk = async () => {
+    await ui.press({ key: 'listen' })
+    await hear({ type: 'listening' })
+    await clock.settle()
+  }
+  await talk()
+  await hear({ type: 'heard', text: '¡Callate!' })
+  await clock.settle()
+  await talk()
+  await ui.press({ key: 'stop' })
+  await clock.settle()
+  expect(seen.told.filter(one => one.type === 'say').map(one => one.text)).toEqual([
+    'Hable.',
+    'Vamos cerrando el papoi.',
+    'Hable.',
+    '¡Hasta luego! Aquí estaré.',
+  ])
+  expect(seen.forks).toEqual([])
   await ui.unmount()
 })

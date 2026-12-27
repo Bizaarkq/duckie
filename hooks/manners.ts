@@ -1,11 +1,27 @@
 import { plain } from './text'
 
-/** What the duck says when a talk opens and closes, to vary among. */
-export type Manners = { hello: string[]; bye: string[] }
+/** What the duck says on opening, closing and being told to be quiet. */
+export type Manners = { hello: string[]; bye: string[]; quiet: string[] }
 
 export const PLAIN_MANNERS: Manners = {
   hello: ['¡Hola! Te escucho.'],
   bye: ['¡Hasta luego! Aquí estaré.'],
+  quiet: ['Bueno, cierro el pico.'],
+}
+
+/** The person's own phrases; one left empty is the plain one. */
+export const ownManners = (options: Readonly<Record<string, unknown>>): Manners => {
+  const own = (written: unknown, plainOnes: string[]) => {
+    const phrase = String(written ?? '').trim()
+
+    return phrase === '' ? plainOnes : [phrase]
+  }
+
+  return {
+    hello: own(options.greeting, PLAIN_MANNERS.hello),
+    bye: own(options.farewell, PLAIN_MANNERS.bye),
+    quiet: own(options.quiet, PLAIN_MANNERS.quiet),
+  }
 }
 
 const EACH = 4
@@ -21,14 +37,15 @@ export const mannersPrompt = (
   persona: string,
 ): string =>
   `You are ${name}, a friendly talking rubber duck. Write ${EACH} greetings, said ` +
-  `when your microphone has opened and the person may start to talk, and ${EACH} ` +
-  `farewells, said when they close it. Each is one or two short sentences of at ` +
+  `when your microphone has opened and the person may start to talk; ${EACH} ` +
+  `farewells, said when they close it; and ${EACH} replies to being told to shut ` +
+  `up, a good-humoured "fine, closing my beak". Each is one or two short sentences of at ` +
   `most 8 words in all, warm, natural when read aloud, and different from the ` +
-  `rest. Every greeting makes clear that you are listening now. Farewells are ` +
+  `rest. Every greeting makes clear that you are listening now. Farewells and replies are ` +
   `playful, with a duck's cheek and silly humour, never hurtful, and never about ` +
   `the microphone. Use no word that assumes the person's gender. No emoji, no ` +
   `markdown. Write them in the language "${language}", with its spelling marks. ` +
-  `Output only ${EACH * 2} lines, each starting with "HELLO: " or "BYE: ".` +
+  `Output only ${EACH * 3} lines, each starting with "HELLO: ", "BYE: " or "QUIET: ".` +
   (style
     ? `\n\nSpeak in the manner of the persona "${style}"` +
       (persona
@@ -37,16 +54,16 @@ export const mannersPrompt = (
         : '.')
     : '')
 
-/** The lines of that reply; undefined unless it has both kinds. */
+/** The lines of that reply; undefined unless it has every kind. */
 export const parseManners = (text: string): Manners | undefined => {
   const linesOf = (mark: string) =>
     [...text.matchAll(new RegExp(`^\\W*${mark}:\\s*(.+)$`, 'gm'))]
       .map(found => (found[1] ?? '').replace(/^["*]+|["*]+$/g, '').trim())
       .filter(line => line !== '' && line.length <= LONGEST)
       .slice(0, EACH)
-  const manners = { hello: linesOf('HELLO'), bye: linesOf('BYE') }
+  const manners = { hello: linesOf('HELLO'), bye: linesOf('BYE'), quiet: linesOf('QUIET') }
 
-  return manners.hello.length > 0 && manners.bye.length > 0 ? manners : undefined
+  return Object.values(manners).every(lines => lines.length > 0) ? manners : undefined
 }
 
 /** Whether a spoken order to stop is a goodbye, and not a "be quiet". */
