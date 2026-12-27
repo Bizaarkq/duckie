@@ -3,6 +3,8 @@ import type { Duck } from '../types'
 export type OptionKey =
   | 'stop'
   | 'listen'
+  | 'send'
+  | 'discard'
   | 'pair'
   | 'branch'
   | 'cancel'
@@ -19,7 +21,13 @@ export const optionsOf = (now: Duck, hasVoice: boolean): Option[] => {
   const isInTalk = now.branch.length > 0
   const all: (Option | false)[] = [
     (now.isListening || now.isSpeaking) && { key: 'stop', letter: 's', label: 'Stop' },
-    !now.isListening && { key: 'listen', letter: 't', label: 'Talk' },
+    now.draft !== '' && { key: 'send', letter: 'e', label: 'Send now' },
+    now.draft !== '' && { key: 'discard', letter: 'r', label: 'Discard what I said' },
+    !now.isListening && {
+      key: 'listen',
+      letter: 't',
+      label: now.micAt === null ? 'Talk' : 'Talk here instead',
+    },
     now.aim === 'branch'
       ? { key: 'pair', letter: 'w', label: 'Work together' }
       : { key: 'branch', letter: 'q', label: 'Side question' },

@@ -10,7 +10,7 @@ import { isGoodbye, mannersPrompt, ownManners, parseManners } from './manners'
 import type { Manners } from './manners'
 import { codeIn, optionsOf } from './options'
 import type { OptionKey } from './options'
-import { statusLine, statusOf } from './status'
+import { doingOf, elapsed, seenFromAfar, statusLine, statusOf } from './status'
 import { findChats, nameOf, parseChats, spokenChat, stillDismissed, waitingOf } from './chats'
 import {
   branchPrompt,
@@ -51,6 +51,11 @@ const START: Duck = {
   isPairing: false,
   isWorking: false,
   sent: '',
+  draft: '',
+  delivery: 'none',
+  workingSince: 0,
+  doing: '',
+  micAt: null,
   ears: 'off',
   sound: null,
   isThinking: false,
@@ -66,7 +71,7 @@ const START: Duck = {
 }
 
 const duck = atom({ plugin: 'duckie', key: 'duck' } as const, START, {
-  shape: 'duck-7',
+  shape: 'duck-8',
 })
 
 // Apart from the duck, so a frame of animation never races a real change.
@@ -76,6 +81,10 @@ const UNSPOKEN_MS = 6000
 const MANNERS = 'manners'
 // How a duck calls another: a note in the store both read.
 const CALL = 'call'
+// Who has the microphone, kept fresh so one left by a crash goes stale.
+const MIC = 'mic'
+const MIC_FRESH_MS = 10_000
+const MIC_STALE_MS = 25_000
 const CALL_CHECK_MS = 1000
 const WAITING_CHECK_MS = 10_000
 // Shared by every duck, so a call dismissed in one is gone from all.
@@ -122,6 +131,8 @@ type Settings = {
   name: string
   limit: number
   detail: Detail
+  /** Silence that ends what is dictated to the task, in milliseconds. */
+  sendPause: number
   hasVoice: boolean
   /** The person's own phrases, instead of the output style's. */
   hasOwnPhrases: boolean
@@ -151,6 +162,7 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   rate: Math.round(Number(options.rate) || 0),
   pause: Number(options.pause) || 1,
   minLevel: Number(options.minLevel) || -45,
+  sendPause: (Number(options.sendPause) || 4) * 1000,
   isAnimated: options.animation !== false,
   readsAll: options.fullContext === true,
   model: String(options.model ?? '').trim(),
@@ -193,6 +205,10 @@ let lastSaid = ''
 
 let frames: { cancel: () => void } | undefined
 let frame = 0
+let sending: { cancel: () => void } | undefined
+let lastSend = 0
+let micNote: Promise<void> = Promise.resolve()
+let micNoted = 0
 
 const set = async ($: EngineInterface, change: Partial<Duck>) => {
   const now = await update($, duck, old => ({ ...old, ...change }))
@@ -201,6 +217,7 @@ const set = async ($: EngineInterface, change: Partial<Duck>) => {
   if (line !== shownStatus) {
     shownStatus = line
     $.ui.status(line)
+    noteMic($, now)
   }
 
   if (settings.isAnimated && now.isOpen && isAnimated(moodOf(now))) {
@@ -208,6 +225,59 @@ const set = async ($: EngineInterface, change: Partial<Duck>) => {
   }
 
   return now
+}
+
+type MicNote = { id: string; name: string; text: string; at: number }
+
+const isMicNote = (value: unknown): value is MicNote =>
+  typeof value === 'object' && value !== null && 'id' in value && 'text' in value && 'at' in value
+
+/** Tells the other sessions' ducks what this one's microphone is up to. */
+const noteMic = ($: EngineInterface, now: Duck) => {
+  const text = seenFromAfar(now)
+  const isMine = now.isListening && now.ears !== 'off'
+
+  // One at a time, or an older note could land last.
+  micNote = micNote
+    .then(async () => {
+      if (isMine) {
+        micNoted = await $.clock.now()
+        await $.store.set(MIC, { id: sessionId, name: whoAmI(), text, at: micNoted })
+      } else {
+        const note = await $.store.get(MIC)
+
+        if (isMicNote(note) && note.id === sessionId) {
+          await $.store.delete(MIC)
+        }
+      }
+    })
+    .catch(() => undefined)
+}
+
+/** Keeps this duck's note fresh, and shows the one of another. */
+const seeMic = async ($: EngineInterface) => {
+  const now = await read($, duck)
+
+  if (now.isListening && now.ears !== 'off') {
+    if ((await $.clock.now()) - micNoted > MIC_FRESH_MS) {
+      noteMic($, now)
+    }
+  }
+
+  if (!now.isOpen) {
+    return
+  }
+
+  const note = await $.store.get(MIC)
+  const isTheirs =
+    isMicNote(note) &&
+    note.id !== sessionId &&
+    (await $.clock.now()) - note.at < MIC_STALE_MS
+  const micAt = isTheirs ? { name: note.name, text: note.text } : null
+
+  if (JSON.stringify(micAt) !== JSON.stringify(now.micAt)) {
+    await set($, { micAt })
+  }
 }
 
 /** One step; the timer ends with the last mood that moves. */
@@ -320,7 +390,8 @@ const hear = async ($: EngineInterface, token: Helper) => {
 
   if (helper === token) {
     helper = undefined
-    await set($, { ears: 'off', isSpeaking: false })
+    // The session itself may be what ended.
+    await set($, { ears: 'off', isSpeaking: false }).catch(() => undefined)
   }
 }
 
@@ -349,6 +420,7 @@ const obey = async ($: EngineInterface, news: News) => {
     }
 
     await set($, { ears: 'on' })
+    await waitToSend($)
 
     // Said once the microphone is open, so it means "you can talk now".
     if (news.type === 'listening' && isGreetingDue) {
@@ -359,6 +431,8 @@ const obey = async ($: EngineInterface, news: News) => {
       }
     }
   } else if (news.type === 'hearing') {
+    // Still talking: what they said so far waits for the rest.
+    sending?.cancel()
     await set($, { ears: 'hearing' })
   } else if (news.type === 'heard' && news.text) {
     const { text } = news
@@ -537,7 +611,7 @@ const follow = async ($: EngineInterface, text: string) => {
     return
   }
 
-  const { aim, branch, isPairing, report } = await read($, duck)
+  const { aim, branch, draft, isPairing, report } = await read($, duck)
   const order = spokenOrder(text)
 
   // In a side talk "tell me more" is about the talk: it goes on as a question.
@@ -550,9 +624,14 @@ const follow = async ($: EngineInterface, text: string) => {
   } else if (order === 'unmute') {
     await set($, { isMuted: false })
     await say($, await oneOf($, manners.hello))
+  } else if (order === 'send' && draft !== '') {
+    await sendDraft($)
+  } else if (order === 'discard' && draft !== '') {
+    await discard($)
   } else if (order === 'pair') {
     await pair($)
   } else if (order === 'branch') {
+    await sendDraft($, false)
     await set($, { aim: 'branch' })
     await say($, linesIn(language).goAhead)
   } else if (order === 'back' && isPairing) {
@@ -568,7 +647,8 @@ const follow = async ($: EngineInterface, text: string) => {
     // Not awaited here or below: the next words must be heard meanwhile.
     void send($, handover(branch, text), text)
   } else if (aim === 'task') {
-    void send($, text, text)
+    await set($, { draft: `${draft} ${text}`.trim() })
+    await waitToSend($)
   } else {
     void ask($, text)
   }
@@ -588,11 +668,23 @@ const pair = async ($: EngineInterface) => {
   })
 }
 
-const send = async ($: EngineInterface, text: string, shown: string) => {
+const send = async (
+  $: EngineInterface,
+  text: string,
+  shown: string,
+  isTold = true,
+) => {
   forget()
   await hush($)
   const isFirst = (await read($, duck)).sent === ''
-  await set($, { sent: shown, problem: '' })
+  const mine = (lastSend += 1)
+  const isBusy = turn !== undefined
+  await set($, { sent: shown, delivery: 'waiting', problem: '' })
+
+  if (isTold) {
+    const lines = linesIn(language)
+    void say($, isBusy ? lines.sentWhileBusy : lines.sent)
+  }
 
   // Said while the task runs, it joins that turn instead of waiting for its end.
   const isIn = await $.prompt
@@ -602,9 +694,43 @@ const send = async ($: EngineInterface, text: string, shown: string) => {
     })
     .catch(() => undefined)
 
-  if (isIn === undefined || isIn.drop !== undefined) {
+  const isLost = isIn === undefined || isIn.drop !== undefined
+
+  if (isLost) {
     await set($, { problem: 'I could not send it to the current conversation.' })
   }
+
+  // It resolves as the words enter the conversation, however long that takes.
+  if (mine === lastSend) {
+    await set($, { delivery: isLost ? 'none' : 'taken' })
+  }
+}
+
+/** Sends what was dictated, as one message. */
+const sendDraft = async ($: EngineInterface, isTold = true) => {
+  sending?.cancel()
+  const { draft } = await read($, duck)
+
+  if (draft !== '') {
+    await set($, { draft: '' })
+    // Not awaited: the next words must be heard meanwhile.
+    void send($, draft, draft, isTold)
+  }
+}
+
+/** A pause may be just to think, so the words go only after a longer one. */
+const waitToSend = async ($: EngineInterface) => {
+  sending?.cancel()
+
+  if ((await read($, duck)).draft !== '') {
+    sending = $.clock.after(settings.sendPause, () => void sendDraft($))
+  }
+}
+
+const discard = async ($: EngineInterface) => {
+  sending?.cancel()
+  await set($, { draft: '' })
+  await say($, linesIn(language).discarded)
 }
 
 const cancel = async ($: EngineInterface) => {
@@ -735,7 +861,7 @@ const aboutVoices = async ($: EngineInterface, wanted: string) => {
 }
 
 const busy = async ($: EngineInterface, on: boolean) => {
-  await set($, { isWorking: on })
+  await set($, { isWorking: on, doing: '', workingSince: on ? await $.clock.now() : 0 })
 
   if (helper !== undefined && (await read($, duck)).isListening) {
     await tell($, { type: 'busy', on })
@@ -882,13 +1008,23 @@ const deafen = async ($: EngineInterface) => {
     await tell($, { type: 'listen', on: false })
   }
 
+  sending?.cancel()
+  const { draft } = await read($, duck)
   await set($, {
     isListening: false,
     ears: 'off',
     aim: 'branch',
     isPairing: false,
     sent: '',
+    draft: '',
+    delivery: 'none',
   })
+
+  // Closing is no order to send, and the words are not to be lost either.
+  if (draft !== '') {
+    await $.prompt.fill({ text: draft, mode: 'append' })
+    $.ui.toast('What you said is in the prompt, not sent.')
+  }
 }
 
 /** Drops whatever answer is on its way. */
@@ -1251,6 +1387,10 @@ const choose = async ($: EngineInterface, key: OptionKey) => {
     await leave($)
   } else if (key === 'listen') {
     await listen($, true)
+  } else if (key === 'send') {
+    await sendDraft($)
+  } else if (key === 'discard') {
+    await discard($)
   } else if (key === 'pair') {
     await pair($)
     await listen($, true)
@@ -1331,6 +1471,7 @@ export const register: Register = (on, options) => {
     sessionId = await $.session.id()
     void identify($)
     $.clock.every(CALL_CHECK_MS, () => void answerCall($))
+    $.clock.every(CALL_CHECK_MS, () => void seeMic($).catch(() => undefined))
     $.clock.every(WAITING_CHECK_MS, () => void seeWaiting($))
     voiceName = await chosenVoice($)
     language = await spokenLanguage($)
@@ -1346,6 +1487,10 @@ export const register: Register = (on, options) => {
       aim: 'branch',
       isPairing: false,
       isWorking: false,
+      draft: '',
+      delivery: 'none',
+      doing: '',
+      micAt: null,
       ears: 'off',
       chats: null,
       waiting: [],
@@ -1522,6 +1667,15 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // What Claude is on, so a long silence does not look like a stuck duck.
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      void set($, { doing: doingOf(e) })
+    }
+
+    return next(e)
+  })
+
   // A question on screen would leave someone who is only listening waiting.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     if (e.agentId !== undefined) {
@@ -1655,8 +1809,32 @@ export const register: Register = (on, options) => {
           <Text color="success">The current conversation has a new summary.</Text>
         )}
 
+        {now.isWorking && (
+          <Text dimColor>
+            Claude is working{settings.isAnimated ? ` · ${elapsed((await $.clock.now()) - now.workingSince)}` : ''}
+            {now.doing === '' ? '' : ` · ${now.doing}`}
+          </Text>
+        )}
+
+        {now.draft !== '' && (
+          <Box flexDirection="column">
+            <Text bold color="warning">Not sent yet · {now.draft.split(' ').length} words</Text>
+            <Text>{now.draft.length > 300 ? `…${now.draft.slice(-300)}` : now.draft}</Text>
+            <Text dimColor>
+              I send it after {settings.sendPause / 1000} s of silence, or say "send it"
+            </Text>
+          </Box>
+        )}
+
         {now.aim === 'task' && now.sent !== '' && (
-          <Text dimColor>Sent: {short(now.sent, 120)}</Text>
+          <Box flexDirection="column">
+            {now.delivery === 'waiting' ? (
+              <Text color="warning">◌ Waiting for Claude to read it, between steps</Text>
+            ) : (
+              now.delivery === 'taken' && <Text color="success">✓ Claude has it</Text>
+            )}
+            <Text dimColor>Sent: {short(now.sent, 120)}</Text>
+          </Box>
         )}
 
         {last ? (

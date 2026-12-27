@@ -10,6 +10,13 @@ export type Status = {
 
 const wordsOf = (now: Duck): Omit<Status, 'goesTo'> => {
   if (!now.isListening) {
+    if (now.micAt !== null) {
+      return {
+        text: `○ OFF HERE · ${now.micAt.name} has the microphone (${now.micAt.text})`,
+        tone: 'warning',
+      }
+    }
+
     return { text: '○ OFF · not listening', tone: 'subtle' }
   }
 
@@ -45,4 +52,33 @@ export const statusLine = (now: Duck, name: string): string | undefined => {
   const { text, goesTo } = statusOf(now, name)
 
   return now.isListening ? `${text} → ${goesTo}` : undefined
+}
+
+/** What this duck is doing, as the ducks of other sessions tell it. */
+export const seenFromAfar = (now: Duck): string => {
+  if (now.ears === 'loading') return 'opening it'
+  if (now.ears === 'hearing') return 'hearing you now'
+  if (now.isSpeaking) return 'speaking'
+
+  return now.isThinking ? 'thinking' : 'listening'
+}
+
+/** Minutes and seconds, as a clock shows them. */
+export const elapsed = (ms: number): string => {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/** A tool call in a few words: "Bash: Run the tests", "Edit: login.ts". */
+export const doingOf = (call: Readonly<Record<string, unknown>>): string => {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+  const about =
+    text(call.description) ||
+    (text(call.file_path).split('/').at(-1) ?? '') ||
+    text(call.pattern) ||
+    text(call.query)
+  const tool = text(call.tool).replace(/^mcp__.+?__/, '')
+
+  return about === '' ? tool : `${tool}: ${about.split('\n')[0]?.slice(0, 60)}`
 }

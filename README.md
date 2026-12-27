@@ -88,6 +88,19 @@ The first line of the pane always says whether it hears you: `○ OFF`, `◌ OPE
 
 The options are a list, the main one always first. Click one, or type `d` and its letter as the whole message: `dt` to talk, `ds` to stop, `do` for the other chats, then `d1` for the first of them. The codes work while the pane is open, and only those of options on screen: anything else goes where it always goes. Inside the pane (ctrl+x tab) the letter alone is enough.
 
+### While you work together
+
+Take your time: pauses do not cut what you say. The pane shows your words as they come, under "Not sent yet", and they go to Claude as one message after 4 seconds of silence ("Pause before it sends" in `/config`), or at once when you say "send it". "Forget it" throws them away. If you close the microphone first, they wait in the prompt, not sent.
+
+Then the pane tells you where they are:
+
+| It says | It means |
+| --- | --- |
+| `Not sent yet` | You can go on, send it or discard it |
+| `◌ Waiting for Claude to read it` | Sent. Claude is in the middle of a step and reads it after |
+| `✓ Claude has it` | It is in the conversation |
+| `Claude is working · 2:13 · Bash: Run the tests` | How long Claude has been at it, and on what |
+
 ## Things to say
 
 | Say | In Spanish | What happens |
@@ -96,6 +109,7 @@ The options are a list, the main one always first. Click one, or type `d` and it
 | "I have a question" | "tengo una duda" | Opens a side talk |
 | "take it to the conversation", "tell Claude what we talked about", "let's do it" | "llevalo a la conversación", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The option "Hand over to the conversation" leaves it in the box for you to edit and send |
 | "back to the conversation" | "volvamos a la conversación" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
+| "send it", "forget it" | "mandalo", "olvidalo" | While working together: sends what you have said, or throws it away |
 | "sum it up", "give me more details", "tell me everything" | "resumilo", "dame más detalle", "contame todo" | Tells the last reply again, at that level. In a side talk these are questions like any other |
 | "stop the task", "cancel that" | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "close the microphone" | "cerrá el micrófono" | Stops talking and listening |
@@ -194,7 +208,7 @@ sequenceDiagram
 ```
 
 
-Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. A duck says who it is, "This is Duckie, from my-project", when another one spoke last. Talking over any of them hushes it.
+Each session has its own duck, and they take turns: one speaks at a time, and only one microphone is open. Opening it in one session closes it in the other. The rest say which duck has it and whether it is hearing you: `○ OFF HERE · Duckie in shop has the microphone (hearing you now)`. A duck says who it is, "This is Duckie, from my-project", when another one spoke last. Talking over any of them hushes it.
 
 When another chat waits for you, the pane shows a button such as `"Billing report" needs you` within ten seconds, and pressing it goes there. The ✕ beside it hides the call in every session until that chat stops waiting and waits again.
 
@@ -202,7 +216,7 @@ To move between them, press "Other chats" in the pane, or say "let's go to Ducki
 
 ## Settings
 
-In `/config`, search for "duckie": name, key points (1 to 7; try 7), how much it tells, reading aloud, voice speed, the pause before it answers, and the quietest voice it takes for yours.
+In `/config`, search for "duckie": name, key points (1 to 7; try 7), how much it tells, reading aloud, voice speed, the pause before it answers, the longer one before it sends, and the quietest voice it takes for yours.
 
 If noises interrupt the duck, or it misses you, compare the level the pane shows for each sound with "Quietest voice (dB)" and set it between your voice and the noise.
 

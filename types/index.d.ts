@@ -34,6 +34,15 @@ export type Duck = {
   isWorking: boolean
   /** The last words sent to the task by voice. */
   sent: string
+  /** Dictated for the task and not sent yet, so a pause does not cut it. */
+  draft: string
+  /** Whether the conversation has taken what was last sent. */
+  delivery: 'none' | 'waiting' | 'taken'
+  /** When the running turn began, and the tool it is using. */
+  workingSince: number
+  doing: string
+  /** Another session's duck with the microphone, and what it is up to. */
+  micAt: { name: string; text: string } | null
   ears: Ears
   /** The last sound's loudness in dBFS, and whether it was taken as speech. */
   sound: { level: number; isVoice: boolean } | null

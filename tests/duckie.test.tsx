@@ -1,3 +1,4 @@
+import { doingOf } from '../hooks/status'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -68,6 +69,8 @@ const engine = (
     drafts: [] as string[],
     box: '',
     aborted: [] as string[],
+    /** Keeps a submitted prompt out of the conversation until it resolves. */
+    hold: Promise.resolve(),
     told: [] as { type: string; text?: string; on?: boolean; intro?: string }[],
   }
   const clock = mock.clock(on)
@@ -82,8 +85,9 @@ const engine = (
 
     return { value: undefined }
   })
-  on('prompt.submit', (_, e) => {
+  on('prompt.submit', async (_, e) => {
     seen.task.push(e.text)
+    await seen.hold
 
     return { text: e.text }
   })
@@ -413,8 +417,12 @@ test('working together sends words to the task and speaks its reply', async ($, 
   const { seen, clock, say } = await talking($, on, 'x')
   await say('Trabajemos juntos.')
   await say('Agregá un test al login')
+  await clock.advance(4000)
+  await clock.settle()
   expect(seen.task[0]).toMatch(/^Agregá un test al login\n\n\[Note: .*dictate/)
   await say('Y otro al logout')
+  await clock.advance(4000)
+  await clock.settle()
   expect(seen.task[1]).toBe('Y otro al logout')
   expect(seen.forks).toEqual([])
 
@@ -425,13 +433,15 @@ test('working together sends words to the task and speaks its reply', async ($, 
 })
 
 test('a doubt while working stays aside, then goes back to the task', async ($, on) => {
-  const { seen, say } = await talking($, on, 'Es un doble.')
+  const { seen, clock, say } = await talking($, on, 'Es un doble.')
   await say('Trabajemos juntos')
   await say('Tengo una duda')
   await say('¿Qué es un mock?')
   expect(seen.task).toEqual([])
   await say('Volvamos a la tarea')
   await say('Usá un mock ahí')
+  await clock.advance(4000)
+  await clock.settle()
   expect(seen.task[0]).toMatch(/^Usá un mock ahí/)
 })
 
@@ -1195,6 +1205,7 @@ test('a whole reply is told with nothing lost but the code', () => {
 })
 
 test('medium asks for the same points, explained', () => {
+  expect(summaryPrompt('r', 3)).toMatch(/language the report is written in/)
   expect(summaryPrompt('r', 3)).toMatch(/at most 3 key points.*one short sentence/)
   expect(summaryPrompt('r', 3, 'medium')).toMatch(/at most 3 key points.*two or three short sentences/)
 })
@@ -1247,4 +1258,97 @@ test('the levels are asked for by whole phrases', () => {
   expect(spokenOrder('Dame el resumen')).toBe('brief')
   expect(spokenOrder('Contame todo sobre los tokens')).toBeUndefined()
   expect(spokenOrder('Resumí el archivo de ventas')).toBeUndefined()
+})
+
+test('pauses do not cut what is dictated: it goes as one message', async ($, on) => {
+  const { seen, clock, hear, say } = await talking($, on, 'x')
+  const ui = await $.ui.mount(PANE)
+  const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  const wait = async (ms: number) => {
+    await clock.advance(ms)
+    await clock.settle()
+  }
+  await say('Trabajemos juntos')
+  await say('Quiero que el conteo')
+  await wait(3000)
+  // Talking again keeps it, however long that takes.
+  await hear({ type: 'hearing' })
+  await wait(30_000)
+  expect(seen.task).toEqual([])
+  await say('tenga cumpleaños')
+  expect(await shows(/Not sent yet · 6 words/)).toBe(true)
+  expect(await shows(/^Quiero que el conteo tenga cumpleaños$/)).toBe(true)
+  await wait(4000)
+  expect(seen.task.length).toBe(1)
+  expect(seen.task[0]).toMatch(/^Quiero que el conteo tenga cumpleaños\n/)
+  expect(await shows(/Not sent yet/)).toBe(false)
+  expect(await shows(/✓ Claude has it/)).toBe(true)
+  expect(seen.told.findLast(one => one.type === 'say')?.text).toBe('Sent.')
+
+  // At once when told, or not at all.
+  await say('Y navidad')
+  await say('Mandalo')
+  expect(seen.task[1]).toBe('Y navidad')
+  await say('Y borrá todo')
+  await say('Olvidalo')
+  await wait(10_000)
+  expect(seen.task.length).toBe(2)
+  await ui.unmount()
+})
+
+test('closing the microphone keeps unsent words in the prompt', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'x')
+  await say('Trabajemos juntos')
+  await say('Agregá el año nuevo')
+  await $.command.run({ ...COMMAND, args: 'stop' })
+  await clock.advance(10_000)
+  await clock.settle()
+  expect(seen.task).toEqual([])
+  expect(seen.box).toBe('Agregá el año nuevo')
+})
+
+test('it shows that a busy Claude has not read the words yet, and what it does', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'x')
+  let enter = () => {}
+  const ui = await $.ui.mount(PANE)
+  const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  await say('Trabajemos juntos')
+  await $.turn.start({ turnId: 'run-1', text: 'x' } as never)
+  await clock.advance(65_000)
+  expect(await shows(/Claude is working · 1:0[45]/)).toBe(true)
+  seen.hold = new Promise<void>(resolve => {
+    enter = resolve
+  })
+  await say('Y otra cosa')
+  await clock.advance(4000)
+  await clock.settle()
+  expect(await shows(/Waiting for Claude to read it/)).toBe(true)
+  expect(seen.told.findLast(one => one.type === 'say')?.text).toMatch(/Claude is busy/)
+  enter()
+  await clock.settle()
+  expect(await shows(/✓ Claude has it/)).toBe(true)
+  await ui.unmount()
+})
+
+test('what a tool call is about, in a few words', () => {
+  expect(doingOf({ tool: 'Bash', command: 'npm t', description: 'Run the tests' })).toBe('Bash: Run the tests')
+  expect(doingOf({ tool: 'Edit', file_path: '/a/b/login.ts' })).toBe('Edit: login.ts')
+  expect(doingOf({ tool: 'mcp__engram__mem_save' })).toBe('mem_save')
+})
+
+test('a duck says which other one has the microphone, until that one goes quiet', async ($, on) => {
+  const { clock } = engine(on, 'x', true, 'x', {
+    mic: { id: 's2', name: 'Duckie in tienda', text: 'hearing you now', at: 0 },
+  })
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: 'go' })
+  const ui = await $.ui.mount(PANE)
+  await clock.advance(1000)
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: /OFF HERE · Duckie in tienda has the microphone \(hearing you now\)/ })).toBeDefined()
+  expect((await ui.find({ key: 'listen' }))?.props.label).toBe('Talk here instead')
+  await clock.advance(30_000)
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: /○ OFF · not listening/ })).toBeDefined()
+  await ui.unmount()
 })

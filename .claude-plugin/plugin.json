@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -96,6 +96,14 @@
       "default": 1,
       "min": 0.4,
       "max": 3
+    },
+    "sendPause": {
+      "type": "number",
+      "title": "Pause before it sends",
+      "description": "While working together: seconds of silence after which all you said goes to Claude as one message. Until then it is shown in the pane, and you can go on.",
+      "default": 4,
+      "min": 1,
+      "max": 30
     },
     "minLevel": {
       "type": "number",

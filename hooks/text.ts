@@ -71,7 +71,7 @@ export const plain = (text: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do' | Detail
+export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do' | 'send' | 'discard' | Detail
 
 const LEAD = '(?:(?:bueno|listo|ok|dale|perfecto|genial|okay|great|now|hey|duckie) )*'
 // Phrases, since single words often transcribe wrong. Where a slip is common the
@@ -101,6 +101,8 @@ const ORDERS: readonly (readonly [Order, RegExp])[] = [
   ['full', /(contame|cuentame|decime|dime|leeme|lee|leelo) (todo|completo|entero|la respuesta (completa|entera))|(tell me|read me|read) (everything|it all|all of it|the whole (thing|reply|answer)|the full (reply|answer))/],
   ['medium', /(contame|cuentame|damelo|dame|decime|dime) (con )?(un poco )?mas detalles?|(tell me|give me) (a (bit|little) )?more details?/],
   ['brief', /(resumi|resumime|resumimelo|resumeme|resumemelo|resumelo|resumilo)|(contame|cuentame|dame) (el resumen|lo importante)|sum it up|(tell me|give me) (the summary|the short version|what matters)/],
+  ['send', /(mandalo|envialo|manda|envia)( ya| ahora)?|(eso|ya) (es|seria) todo|send it( now)?|(thats|that is) (all|it)/],
+  ['discard', /(borralo|borra eso|descartalo|descarta eso|olvidalo|olvida eso)|(discard|delete|scratch|forget) (it|that)|never ?mind/],
   ['do', /(tell|send|give|pass|hand) claude (all |everything )?(what |that )?(we|weve) (talked about|discussed|said)( \w+){0,3}/],
 ]
 
@@ -169,7 +171,7 @@ export const summaryPrompt = (
     : 'two or three short sentences on that same line: what it is, why, and ' +
       'what it means for them, with the names and numbers that matter. ') +
   `Put first anything that failed, is pending, or needs the person's decision. ` +
-  `${HASTE}\n\nThe report:\n${report}`
+  `Write them in the language the report is written in. ${HASTE}\n\nThe report:\n${report}`
 
 export const branchPrompt = (
   question: string,
