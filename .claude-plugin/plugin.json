@@ -1,6 +1,6 @@
 {
   "name": "duckie",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "A talking rubber duck: sums up each task aloud, answers side questions, and lets you work on the task by voice",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -33,7 +33,7 @@
     "phrases": {
       "type": "string",
       "title": "Phrases",
-      "description": "persona: greets and parts in the manner of Claude's output style. custom: says the three phrases below.",
+      "description": "persona: greets and parts in the manner of Claude's output style. custom: says the four phrases below.",
       "options": [
         "persona",
         "custom"
@@ -57,6 +57,12 @@
       "title": "When told to be quiet",
       "description": "With custom phrases: said when you tell it to shut up, before it does.",
       "default": "Bueno, cierro el pico."
+    },
+    "muted": {
+      "type": "string",
+      "title": "When told to go mute",
+      "description": "With custom phrases: its last words aloud before it goes on in writing.",
+      "default": "Ok, tranquilo, viejo."
     },
     "language": {
       "type": "string",

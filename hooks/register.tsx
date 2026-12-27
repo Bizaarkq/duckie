@@ -521,7 +521,14 @@ const follow = async ($: EngineInterface, text: string) => {
   const { aim, branch, isPairing } = await read($, duck)
   const order = spokenOrder(text)
 
-  if (order === 'pair') {
+  if (order === 'mute') {
+    await say($, await oneOf($, manners.muted))
+    // Only what comes after stays unsaid: those words are already on their way.
+    await set($, { isMuted: true })
+  } else if (order === 'unmute') {
+    await set($, { isMuted: false })
+    await say($, await oneOf($, manners.hello))
+  } else if (order === 'pair') {
     await pair($)
   } else if (order === 'branch') {
     await set($, { aim: 'branch' })
@@ -929,7 +936,8 @@ const isManners = (value: unknown): value is Manners & { key: string } =>
   'key' in value &&
   'hello' in value &&
   'bye' in value &&
-  'quiet' in value
+  'quiet' in value &&
+  'muted' in value
 
 /**
  * Greets and parts in the manner of Claude's output style. Written by the model
@@ -1181,14 +1189,12 @@ const mute = async ($: EngineInterface) => {
 
 // Leaves a draft: the person decides whether the task hears of it.
 const share = async ($: EngineInterface) => {
-  const last = (await read($, duck)).branch.at(-1)
+  const { branch } = await read($, duck)
 
-  if (last) {
+  if (branch.length > 0) {
+    // All of it: going back forgets the talk, and nothing else keeps it.
     await back($)
-    await $.prompt.fill({
-      text: `Sobre "${last.question}", concluí: ${last.answer}\n`,
-      mode: 'append',
-    })
+    await $.prompt.fill({ text: `${handover(branch)}\n`, mode: 'append' })
   }
 }
 
@@ -1369,10 +1375,15 @@ export const register: Register = (on, options) => {
     }
 
     // Runs past this hook, so the prompt does not wait on the model.
-    $.clock.after(0, () => void ask($, e.text))
+    $.clock.after(0, () => void follow($, e.text))
     $.clock.after(0, () => void clearBox($, e.text))
 
-    return { drop: `${name} lo responde aparte; la tarea no lo ve.` }
+    return {
+      drop:
+        spokenOrder(e.text) === undefined
+          ? `${name} lo responde aparte; la tarea no lo ve.`
+          : `${name} se encarga.`,
+    }
   })
 
   on('turn.start', async ($, e, next) => {

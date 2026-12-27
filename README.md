@@ -45,7 +45,7 @@ Without the setup the duck still sums up and answers in writing, and reads aloud
 
 It greets you when the microphone is open: talk from then on. There is nothing to press: it answers when you pause. Talk over it to interrupt it.
 
-It says goodbye when you press "Parar" or say "chau", and has an answer for "callate" too. These phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Phrases" to `custom` in `/config` and write them in the three fields below it.
+It says goodbye when you press "Parar" or say "chau", and has an answer for "callate" too. These phrases follow Claude's output style (`/config`): the first time you talk, one request to the model writes a few in that manner, and they are kept for later. To choose the words yourself, set "Phrases" to `custom` in `/config` and write them in the four fields below it.
 
 ## Things to say
 
@@ -53,14 +53,15 @@ It says goodbye when you press "Parar" or say "chau", and has an answer for "cal
 | --- | --- |
 | "trabajemos juntos" | Your words go to the task from now on |
 | "tengo una duda" | Opens a side talk |
-| "llevalo a la tarea", "hagámoslo" | Sends the side talk to the task and works on it |
+| "llevalo a la tarea", "pasale a Claude lo que hablamos", "hagámoslo" | Sends the whole side talk to the task and works on it. The button "Llevar a la tarea" leaves it in the box for you to edit and send |
 | "volvamos a la tarea" | Leaves the side talk: back to working together if you were, otherwise closes the microphone |
 | "pará la tarea", "cancelá eso" | Cancels what the task is doing |
 | "cerrá el micrófono" | Stops talking and listening |
+| "silenciate", "activá la voz" | Goes on in writing, still listening; or aloud again |
 | "vamos con Duckie facturas", "llevame al chat de facturas" | Goes to that chat |
 | "mostrame los chats" | Lists your other chats |
 
-Single words often transcribe wrong: prefer the phrases.
+Single words often transcribe wrong: prefer the phrases. In a side talk you can also type them.
 
 ## What it is up to
 

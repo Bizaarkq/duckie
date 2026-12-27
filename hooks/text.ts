@@ -45,18 +45,23 @@ export const plain = (text: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-export type Order = 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do'
+export type Order = 'mute' | 'unmute' | 'back' | 'cancel' | 'stop' | 'branch' | 'pair' | 'do'
 
 const LEAD = '(?:(?:bueno|listo|ok|dale|perfecto|genial|duckie) )*'
 // Phrases, since single words often transcribe wrong. Where a slip is common the
 // pattern takes it too ("temo una duda", "haramoslo").
+const HAND = '(pasa|manda|lleva|conta|cuenta)(le|lo|selo)?( a claude)?'
 const ORDERS: readonly (readonly [Order, RegExp])[] = [
+  ['mute', /silencia(te|r)( \w+)?|(quedate|ponete|ponte) (callad[oa]|mud[oa]|sin voz|en silencio)|(contesta|contestame|responde|respondeme) (solo )?por escrito|(apaga|quita|saca) la voz/],
+  ['unmute', /(activa|prende|enciende|recupera) la voz|(volve|vuelve) a hablar|ya (podes|puedes) hablar|habla de nuevo/],
   ['back', /(volvamos|volver|volve|vuelve|regresemos|regresa) a la tarea/],
   ['cancel', /(para|frena|deten|detene|cancela|corta|interrumpe) (la tarea|eso|todo|lo que estas haciendo)/],
   ['stop', /(cerra|cierra|apaga) el (microfono|micro)|deja de escuchar( \w+)?|basta|callate|silencio|para|detenete|detente|frena|cancela|cancelalo|chau( \w+)?|adios( \w+)?/],
   ['branch', /(\w+ )?una (duda|pregunta)( aparte)?|(abramos|abri|abre) una rama|esto es aparte/],
   ['pair', /(trabajemos|desarrollemos|sigamos|continuemos)( juntos)?( (con|en) la tarea)?|sigamos (desarrollando|trabajando)( juntos)?/],
   ['do', /ha\w{1,4}moslo|hagamos eso|hacelo|hazlo|implementalo|(llevalo|pasalo|lleva eso|pasa eso) a la tarea/],
+  ['do', new RegExp(`${HAND}( todo)? lo que (hablamos|conversamos|charlamos)( \\w+){0,4}`)],
+  ['do', new RegExp(`${HAND}( todo| eso| esto)* (a la tarea|a la sesion|a claude|al chat principal)`)],
 ]
 
 /** A spoken order to the duck itself; anything longer is for the talk. */
@@ -76,8 +81,9 @@ export const DICTATED =
   'por el resultado, en una o dos frases.]'
 
 /** What a side talk hands to the task, in full, so nothing is implied. */
-export const handover = (branch: readonly Exchange[], said: string): string =>
-  `${said}\n\nLo que conversé aparte con el pato:\n\n` +
+export const handover = (branch: readonly Exchange[], said = ''): string =>
+  (said && `${said}\n\n`) +
+  'Lo que conversé aparte con el pato:\n\n' +
   branch
     .map(one => `Yo: ${one.question}\nPato: ${one.answer}`)
     .join('\n\n')

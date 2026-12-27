@@ -286,10 +286,15 @@ test('sharing leaves a draft and sends nothing', async ($, on) => {
   await clock.advance(1)
   await clock.settle()
 
+  await $.prompt.submit({ text: '¿Y firmado?', wait: false, origin: { kind: 'composer' } })
+  seen.box = '¿Y firmado?'
+  await clock.advance(1)
+  await clock.settle()
+
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'share' })
   await ui.unmount()
-  expect(seen.drafts[0]).toMatch(/Un token firmado/)
+  expect(seen.drafts.at(-1)).toMatch(/Yo: ¿Qué es un JWT\?\nPato: Un token firmado\.\n\nYo: ¿Y firmado\?/)
   expect(seen.task).toEqual([])
 })
 
@@ -855,13 +860,14 @@ test('a goodbye is told apart from a request for silence', () => {
 })
 
 test('only well-formed greetings and farewells are taken', () => {
-  expect(parseManners('HELLO: ¡Dale, te escucho!\n**BYE:** ¡Nos vemos!\nQUIET: Ya, ya.')).toEqual({
+  expect(parseManners('HELLO: ¡Dale, te escucho!\n**BYE:** ¡Nos vemos!\nQUIET: Ya, ya.\nMUTED: Ok, ok.')).toEqual({
     hello: ['¡Dale, te escucho!'],
     bye: ['¡Nos vemos!'],
     quiet: ['Ya, ya.'],
+    muted: ['Ok, ok.'],
   })
   expect(parseManners('HELLO: Hola.\nBYE: Chau.')).toBeUndefined()
-  expect(parseManners(`HELLO: Hola.\nQUIET: Ya.\nBYE: ${'x'.repeat(200)}`)).toBeUndefined()
+  expect(parseManners(`HELLO: Hola.\nMUTED: Ok.\nQUIET: Ya.\nBYE: ${'x'.repeat(200)}`)).toBeUndefined()
 })
 
 test('it says goodbye after closing the microphone, if it was talking', async ($, on) => {
@@ -891,7 +897,7 @@ test('it says goodbye after closing the microphone, if it was talking', async ($
 })
 
 test('the manners of the output style are written once and kept', async ($, on) => {
-  const lines = 'HELLO: ¡Dale, te escucho!\nBYE: ¡Nos vemos, loco!\nQUIET: Ya, ya.'
+  const lines = 'HELLO: ¡Dale, te escucho!\nBYE: ¡Nos vemos, loco!\nQUIET: Ya, ya.\nMUTED: Ok.'
   const { seen, clock, hear } = engine(on, lines, true)
   on('settings.read', () => ({ value: { outputStyle: 'Pirate' } }))
   on('env.get', () => ({ value: '/home/x' }))
@@ -945,4 +951,61 @@ test('custom phrases are said as written, with no request', { options: OWN }, as
   ])
   expect(seen.forks).toEqual([])
   await ui.unmount()
+})
+
+test('told to go mute, it says so and goes on in writing', async ($, on) => {
+  const { seen, clock, say } = await talking($, on, 'Un sello.')
+  const said = () => seen.told.filter(one => one.type === 'say').map(one => one.text)
+  await say('Silénciate.')
+  expect(said().at(-1)).toBe('Ok, tranquilo, viejo.')
+  expect(seen.told.at(-1)?.type).toBe('say')
+  const before = said().length
+
+  await say('¿Qué es una firma?')
+  await clock.settle()
+  expect(said().length).toBe(before)
+  expect(seen.forks.length).toBe(1)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /Un sello/ })).toBeDefined()
+  await ui.unmount()
+
+  await say('Activá la voz.')
+  expect(said().at(-1)).toBe('¡Hola! Te escucho.')
+})
+
+test('orders to mute are told apart from questions about it', () => {
+  expect(spokenOrder('Silenciate')).toBe('mute')
+  expect(spokenOrder('Ok, silénciate viejo.')).toBe('mute')
+  expect(spokenOrder('Volvé a hablar')).toBe('unmute')
+  expect(spokenOrder('¡Silencio!')).toBe('stop')
+  expect(spokenOrder('¿Cómo silencio las alertas?')).toBeUndefined()
+  expect(spokenOrder('Silenciar los avisos del login')).toBeUndefined()
+})
+
+test('a typed order is followed, not answered', async ($, on) => {
+  const { seen, clock } = engine(on, 'Conviene Redis.', true)
+  const type = async (text: string) => {
+    const sent = await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    seen.box = text
+    await clock.advance(1)
+    await clock.settle()
+
+    return sent
+  }
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '' })
+  await type('¿Qué caché conviene?')
+  const sent = await type('llevalo a la tarea')
+  expect(sent.drop).toBe('Duckie se encarga.')
+  expect(seen.forks.length).toBe(1)
+  expect(seen.task[0]).toMatch(/^llevalo a la tarea/)
+  expect(seen.task[0]).toMatch(/Conviene Redis/)
+})
+
+test('handing the talk over can be said in several ways', () => {
+  expect(spokenOrder('Pasale a Claude lo que hablamos.')).toBe('do')
+  expect(spokenOrder('Pásale todo lo que hablamos a la tarea')).toBe('do')
+  expect(spokenOrder('Mandáselo a Claude')).toBe('do')
+  expect(spokenOrder('Pasa')).toBeUndefined()
+  expect(spokenOrder('¿Qué pasa si le mando eso a Claude?')).toBeUndefined()
 })
