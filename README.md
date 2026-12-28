@@ -155,11 +155,10 @@ Both work whatever your language is. Single words often transcribe wrong: prefer
 
 By default the microphone stays open for a continuous talk. With other people around, turn on "Press to talk" in `/config`: then:
 
-- **Hold the space bar** with the prompt empty, talk, and let go: the microphone closes and your words go at once. Hold it about half a second before you talk, until the pane shows it is listening. Pauses while you hold it cut nothing. A quick tap, or a space amid words, is still a space.
+- **Tap the space bar twice, quickly**, with the prompt empty: the microphone opens. Talk once the pane shows it is listening, with as many pauses as you like, and tap twice again: it closes and your words go at once. Saying "send it" ends it too. A single tap, a held key, or a space amid words is still a space.
 - **Or choose "Talk"** (or type `dt`) and say what you need: the microphone closes by itself once your words go, after the usual pause.
 
-Either way the talk goes on where it was the next time. The space bar relies on your keyboard repeating a held key, which is how systems come by default. It is also the key of Claude Code's own dictation, `/voice`: use one or the other.
- "Hands free" takes precedence over it.
+Either way the talk goes on where it was the next time. If you use Claude Code's own dictation, `/voice`, which holds the same key, use one or the other.
 
 ## Without touching the keyboard
 

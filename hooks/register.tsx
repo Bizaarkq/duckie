@@ -32,7 +32,7 @@ import {
   summaryPrompt,
 } from './text'
 import type { Detail, VoiceOrder } from './text'
-import { createHold } from './hold'
+import { createTaps } from './taps'
 import { beforeWait } from './wait'
 import { choiceIn, isRepeat, permissionIn } from './answer'
 import type { Question } from './answer'
@@ -279,10 +279,13 @@ type Ask = {
 let asks: Ask[] = []
 // The microphone was resting and opened only to hear an answer.
 let isOpenToAsk = false
-// While the space bar is held: what was said, which goes once it is let go.
+// Between two taps of the space bar and the next two: what was said, which goes
+// all at once.
 let held: { texts: string[]; isSure: boolean } | undefined
 let turns = 0
-const space = createHold()
+let isStarting = false
+let isEnding = false
+const space = createTaps()
 
 const set = async ($: EngineInterface, change: Partial<Duck>) => {
   const now = await update($, duck, old => ({ ...old, ...change }))
@@ -521,13 +524,15 @@ const obey = async ($: EngineInterface, news: News) => {
 
   if (news.type === 'partial') {
     const { ears } = await read($, duck)
-    await update($, live, () => (ears === 'hearing' ? (news.text ?? '').replace(/[.…]+$/, '') : ''))
+    await update($, live, () =>
+      ears === 'hearing' ? `${soFar()} ${(news.text ?? '').replace(/[.…]+$/, '')}`.trim() : soFar(),
+    )
 
     return
   }
 
   if (news.type === 'heard' || news.type === 'quiet' || news.type === 'listening') {
-    await update($, live, () => '')
+    await update($, live, soFar)
   }
 
   if (news.type === 'standby') {
@@ -607,7 +612,7 @@ const obey = async ($: EngineInterface, news: News) => {
     await set($, { ears: 'on' })
 
     if (held) {
-      held = { texts: [...held.texts, text], isSure: held.isSure && isOwner(news) }
+      await addToTurn($, text, isOwner(news))
     } else {
       await follow($, text, isOwner(news))
     }
@@ -1645,7 +1650,9 @@ const listen = async ($: EngineInterface, greets = false) => {
 }
 
 const deafen = async ($: EngineInterface, isResting = false) => {
+  const unsent = soFar()
   held = undefined
+  isEnding = false
   isGreetingDue = false
   isOpenToAsk = false
   mayListenAlone = isResting
@@ -1671,8 +1678,10 @@ const deafen = async ($: EngineInterface, isResting = false) => {
   })
 
   // Closing is no order to send, and the words are not to be lost either.
-  if (draft !== '') {
-    await $.prompt.fill({ text: draft, mode: 'append' })
+  const words = `${draft} ${unsent}`.trim()
+
+  if (words !== '') {
+    await $.prompt.fill({ text: words, mode: 'append' })
     $.ui.toast('What you said is in the prompt, not sent.')
   }
 }
@@ -1683,22 +1692,41 @@ const closeAfterTurn = async ($: EngineInterface) => {
     return
   }
 
+  held = undefined
   await tell($, { type: 'listen', on: false })
   await update($, live, () => '')
   await set($, { isListening: false, ears: 'off' })
 }
 
-/** The space bar is held: what they say until they let go is one turn. */
+/** Two taps: opens the microphone, or closes it and sends what was said. */
+const toggleTurn = async ($: EngineInterface) => {
+  if (isStarting) {
+    isStarting = false
+  } else if (held !== undefined && !isEnding) {
+    await finishTurn($)
+  } else if (held === undefined && (await read($, duck)).isListening) {
+    // Opened some other way.
+    held = { texts: [], isSure: true }
+    await finishTurn($)
+  } else {
+    await startTurn($)
+  }
+}
+
+/** Until the two taps that end it, all they say is one turn. */
 const startTurn = async ($: EngineInterface) => {
+  isStarting = true
+
   // The words before are still being written down.
-  while (held !== undefined && space.isDown()) {
+  while (held !== undefined && isStarting) {
     await $.clock.sleep(50)
   }
 
-  if (!space.isDown()) {
+  if (!isStarting) {
     return
   }
 
+  isStarting = false
   turns += 1
   held = { texts: [], isSure: true }
   const { isOpen, draft } = await read($, duck)
@@ -1716,9 +1744,34 @@ const startTurn = async ($: EngineInterface) => {
   await listen($)
 }
 
-/** Let go: the helper takes the last words, and then says it is done. */
+/** A phrase of a turn still open. An order alone need not wait for its end. */
+const addToTurn = async ($: EngineInterface, text: string, isSure: boolean) => {
+  if (held === undefined) {
+    return
+  }
+
+  const order = spokenOrder(text)
+
+  if (order === 'send') {
+    await finishTurn($)
+  } else if (order === 'discard') {
+    held = { texts: [], isSure: true }
+  } else if (order === 'stop' || (order !== undefined && held.texts.length === 0)) {
+    await follow($, text, isSure)
+  } else {
+    held = { texts: [...held.texts, text], isSure: held.isSure && isSure }
+  }
+
+  await update($, live, soFar)
+}
+
+/** What the open turn holds, to be shown until it goes. */
+const soFar = (): string => held?.texts.join(' ') ?? ''
+
+/** The helper takes the last words, and then says it is done. */
 const finishTurn = async ($: EngineInterface) => {
   const mine = turns
+  isEnding = true
 
   if (held === undefined || !(await tell($, { type: 'finish' }))) {
     await endTurn($)
@@ -1734,6 +1787,8 @@ const finishTurn = async ($: EngineInterface) => {
 }
 
 const endTurn = async ($: EngineInterface) => {
+  isEnding = false
+
   if (held === undefined) {
     return
   }
@@ -1747,7 +1802,7 @@ const endTurn = async ($: EngineInterface) => {
     await follow($, texts.join(' '), isSure)
   }
 
-  // Letting go says it is all, unless they asked for time.
+  // Closing it says it is all, unless they asked for time.
   if (!isHeld) {
     await sendDraft($)
   }
@@ -2079,15 +2134,6 @@ const clearBox = async ($: EngineInterface, sent: string) => {
   }
 }
 
-/** Repeats of the space bar that arrive together are typed instead of told. */
-const clearSpaces = async ($: EngineInterface) => {
-  const { text } = await $.prompt.read()
-
-  if (text !== '' && text.trim() === '') {
-    await $.prompt.fill({ text: '' })
-  }
-}
-
 /** Stops, with a last word when that ends a talk. */
 const leave = async (
   $: EngineInterface,
@@ -2316,7 +2362,9 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    if (!space.isDown()) {
+    const at = await $.clock.now()
+
+    if (!space.isWaiting()) {
       const { text } = await $.prompt.read()
 
       // Amid words it is a space, and while learning a voice nothing else is heard.
@@ -2325,14 +2373,10 @@ export const register: Register = (on, options) => {
       }
     }
 
-    space.press({
+    space.press(at, {
       after: (ms, then) => $.clock.after(ms, then),
-      hold: () => void startTurn($),
-      release: () => {
-        void clearSpaces($)
-        void finishTurn($)
-      },
-      tap: times => void $.prompt.fill({ text: ' '.repeat(times), mode: 'append' }),
+      twice: () => void toggleTurn($),
+      typed: times => void $.prompt.fill({ text: ' '.repeat(times), mode: 'append' }),
     })
 
     return {}
@@ -2681,7 +2725,7 @@ export const register: Register = (on, options) => {
           <Text dimColor>{trail.slice(-4).join(' › ')}</Text>
         )}
         {settings.isPressToTalk && !now.isListening && (
-          <Text dimColor>Hold the space bar, with the prompt empty, to talk. Let go to send.</Text>
+          <Text dimColor>Tap the space bar twice, quickly, to talk, and twice again to send.</Text>
         )}
         {now.problem !== '' && <Text color="error">{now.problem}</Text>}
         {now.enrol !== null && (
