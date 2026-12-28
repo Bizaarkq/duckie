@@ -1,3 +1,4 @@
+import { createHold } from '../hooks/hold'
 import { doingOf } from '../hooks/status'
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
@@ -2220,4 +2221,44 @@ test('right after a resume, the duck reads the saved conversation', async ($, on
   await clock.advance(1)
   await clock.settle()
   expect(seen.forks.at(-1)).toMatch(/Claude: Falta la revisión de seguridad\./)
+})
+
+// ---- Holding the space bar ----
+
+test('a key held is told from one tapped', () => {
+  const told: string[] = []
+  let ending: { ms: number; then: () => void } | undefined
+  const space = createHold()
+  const press = () =>
+    space.press({
+      after: (ms, then) => {
+        const mine = { ms, then }
+        ending = mine
+
+        return { cancel: () => void (ending === mine && (ending = undefined)) }
+      },
+      hold: () => told.push('hold'),
+      release: () => told.push('release'),
+      tap: times => told.push(`tap ${times}`),
+    })
+  press()
+  expect(space.isDown()).toBe(true)
+  // A keyboard may take a second to start repeating.
+  expect(ending?.ms).toBeGreaterThan(1000)
+  ending?.then()
+  expect([told, space.isDown()]).toEqual([['tap 1'], false])
+  for (let i = 0; i < 20; i += 1) press()
+  expect(told).toEqual(['tap 1', 'hold'])
+  expect(ending?.ms).toBeLessThan(500)
+  ending?.then()
+  expect([told, space.isDown()]).toEqual([['tap 1', 'hold', 'release'], false])
+  press()
+  press()
+  ending?.then()
+  expect(told.at(-1)).toBe('tap 2')
+})
+
+test('asked in the infinitive, the talk is handed over too', () => {
+  expect(isHandover('llevarlo a la conversación.')).toBe(true)
+  expect(isHandover('Llevarlo a la conversación sería un error')).toBe(false)
 })

@@ -3,11 +3,14 @@
 //
 // It reads one JSON object per line and answers the same way:
 //   in:  { type: 'listen', on }  { type: 'say', id, text, isLast }  { type: 'hush' }
-//        { type: 'busy', on }  { type: 'standby' }
+//        { type: 'busy', on }  { type: 'standby' }  { type: 'finish' }
 //        { type: 'enrol', on }  { type: 'forget' }  { type: 'filter' }
 //        `intro` on a 'say' is spoken first when another session's duck spoke last.
 //   out: ready | listening | hearing | heard { text, level } | quiet { level } | spoken { id } | idle
 //        taken { name } | error { message } | standby | woken { text }
+//
+// Asked to finish, it takes the words still being said, closes the microphone and
+// answers finished.
 //
 // On standby it only waits to be called by its name: nothing else it hears is
 // told to anyone.
@@ -478,6 +481,16 @@ const deafen = () => {
   enrolment = null
 }
 
+/** Closes the microphone, but not on the words still being said. */
+const finish = () => {
+  if (mic?.finish) {
+    mic.finish()
+  } else {
+    deafen()
+    tell({ type: 'finished' })
+  }
+}
+
 const standBy = () => {
   isStandby = true
   enrolment = null
@@ -541,6 +554,7 @@ const listen = async () => {
   let talk = []
   let size = 0
   let isTalking = false
+  let isFinishing = false
   let isShown = false
   let levels = []
   let overlapped = null
@@ -717,27 +731,43 @@ const listen = async () => {
 
     while (!vad.isEmpty()) {
       vad.pop()
-      const samples = join32(talk, size)
-      const over = overlapped
-      phrase += 1
-      // The voice itself, without the pauses around it.
-      const sorted = levels.sort((a, b) => b - a)
-      const level = Math.round(sorted[Math.floor(sorted.length * 0.2)] ?? -100)
-      talk = []
-      size = 0
-      levels = []
-      isTalking = false
-      isShown = false
-      overlapped = null
-      doubts = 0
-      const wasDuck = isDuckTalking
-      work = work.then(() => heard(samples, over, loud, level, wasDuck)).catch(fail)
+      takePhrase()
     }
+  }
+
+  /** What was heard since the last phrase is a phrase, over or not. */
+  const takePhrase = () => {
+    const loud = levels.filter(level => level >= minLevel).length
+    const samples = join32(talk, size)
+    const over = overlapped
+    phrase += 1
+    // The voice itself, without the pauses around it.
+    const sorted = levels.sort((a, b) => b - a)
+    const level = Math.round(sorted[Math.floor(sorted.length * 0.2)] ?? -100)
+    talk = []
+    size = 0
+    levels = []
+    isTalking = false
+    isShown = false
+    overlapped = null
+    doubts = 0
+    const wasDuck = isDuckTalking
+    work = work.then(() => heard(samples, over, loud, level, wasDuck)).catch(fail)
+  }
+
+  mine.finish = () => {
+    if (isFinishing) return
+    isFinishing = true
+    if (isTalking) takePhrase()
+    work = work.then(() => {
+      if (mic === mine) deafen()
+      tell({ type: 'finished' })
+    })
   }
 
   opened.source.on('error', fail)
   opened.source.on('data', data => {
-    if (mic !== mine) return
+    if (mic !== mine || isFinishing) return
     rest = Buffer.concat([rest, data])
 
     while (rest.length >= WINDOW * 2) {
@@ -802,6 +832,7 @@ lines.on('line', line => {
     else if (message.type === 'busy') isBusy = message.on
     else if (message.type === 'listen' && message.on) attend()
     else if (message.type === 'standby') standBy()
+    else if (message.type === 'finish') finish()
     else if (message.type === 'listen') deafen()
     else if (message.type === 'enrol') enrol(message.on)
     else if (message.type === 'forget') forget()

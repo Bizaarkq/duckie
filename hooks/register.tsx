@@ -32,6 +32,7 @@ import {
   summaryPrompt,
 } from './text'
 import type { Detail, VoiceOrder } from './text'
+import { createHold } from './hold'
 import { beforeWait } from './wait'
 import { choiceIn, isRepeat, permissionIn } from './answer'
 import type { Question } from './answer'
@@ -43,6 +44,8 @@ const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 // A shorter reply is its own summary: not worth a model call.
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
+// Longer than it takes to write down a long phrase; past it the turn is over.
+const FINISH_MS = 20_000
 // What a side question reads of a resumed conversation: its latest messages.
 const SAVED_ROWS = 200
 const SAVED_LENGTH = 40_000
@@ -276,6 +279,10 @@ type Ask = {
 let asks: Ask[] = []
 // The microphone was resting and opened only to hear an answer.
 let isOpenToAsk = false
+// While the space bar is held: what was said, which goes once it is let go.
+let held: { texts: string[]; isSure: boolean } | undefined
+let turns = 0
+const space = createHold()
 
 const set = async ($: EngineInterface, change: Partial<Duck>) => {
   const now = await update($, duck, old => ({ ...old, ...change }))
@@ -598,7 +605,14 @@ const obey = async ($: EngineInterface, news: News) => {
   } else if (news.type === 'heard' && news.text) {
     const { text } = news
     await set($, { ears: 'on' })
-    await follow($, text, isOwner(news))
+
+    if (held) {
+      held = { texts: [...held.texts, text], isSure: held.isSure && isOwner(news) }
+    } else {
+      await follow($, text, isOwner(news))
+    }
+  } else if (news.type === 'finished') {
+    await endTurn($)
   } else if (news.type === 'spoken' && news.id === utterance) {
     await set($, { isSpeaking: false, telling: null })
     await applyFilter($)
@@ -1631,6 +1645,7 @@ const listen = async ($: EngineInterface, greets = false) => {
 }
 
 const deafen = async ($: EngineInterface, isResting = false) => {
+  held = undefined
   isGreetingDue = false
   isOpenToAsk = false
   mayListenAlone = isResting
@@ -1671,6 +1686,71 @@ const closeAfterTurn = async ($: EngineInterface) => {
   await tell($, { type: 'listen', on: false })
   await update($, live, () => '')
   await set($, { isListening: false, ears: 'off' })
+}
+
+/** The space bar is held: what they say until they let go is one turn. */
+const startTurn = async ($: EngineInterface) => {
+  // The words before are still being written down.
+  while (held !== undefined && space.isDown()) {
+    await $.clock.sleep(50)
+  }
+
+  if (!space.isDown()) {
+    return
+  }
+
+  turns += 1
+  held = { texts: [], isSure: true }
+  const { isOpen, draft } = await read($, duck)
+
+  if (!isOpen) {
+    await open($)
+  }
+
+  if (draft !== '') {
+    await stopCount($)
+  }
+
+  // The duck gives way, and its voice does not get into theirs.
+  await hush($)
+  await listen($)
+}
+
+/** Let go: the helper takes the last words, and then says it is done. */
+const finishTurn = async ($: EngineInterface) => {
+  const mine = turns
+
+  if (held === undefined || !(await tell($, { type: 'finish' }))) {
+    await endTurn($)
+
+    return
+  }
+
+  $.clock.after(FINISH_MS, () => {
+    if (mine === turns) {
+      void endTurn($)
+    }
+  })
+}
+
+const endTurn = async ($: EngineInterface) => {
+  if (held === undefined) {
+    return
+  }
+
+  const { texts, isSure } = held
+  held = undefined
+  await update($, live, () => '')
+  await set($, { isListening: false, ears: 'off' })
+
+  if (texts.length > 0) {
+    await follow($, texts.join(' '), isSure)
+  }
+
+  // Letting go says it is all, unless they asked for time.
+  if (!isHeld) {
+    await sendDraft($)
+  }
 }
 
 /** Drops whatever answer is on its way. */
@@ -1999,6 +2079,15 @@ const clearBox = async ($: EngineInterface, sent: string) => {
   }
 }
 
+/** Repeats of the space bar that arrive together are typed instead of told. */
+const clearSpaces = async ($: EngineInterface) => {
+  const { text } = await $.prompt.read()
+
+  if (text !== '' && text.trim() === '') {
+    await $.prompt.fill({ text: '' })
+  }
+}
+
 /** Stops, with a last word when that ends a talk. */
 const leave = async (
   $: EngineInterface,
@@ -2220,6 +2309,33 @@ export const register: Register = (on, options) => {
     }
 
     return next(e)
+  })
+
+  on('ui.key', { component: 'Prompt', key: 'space' }, async ($, e, next) => {
+    if (!settings.isPressToTalk) {
+      return next(e)
+    }
+
+    if (!space.isDown()) {
+      const { text } = await $.prompt.read()
+
+      // Amid words it is a space, and while learning a voice nothing else is heard.
+      if (text.trim() !== '' || (await read($, duck)).enrol !== null) {
+        return next(e)
+      }
+    }
+
+    space.press({
+      after: (ms, then) => $.clock.after(ms, then),
+      hold: () => void startTurn($),
+      release: () => {
+        void clearSpaces($)
+        void finishTurn($)
+      },
+      tap: times => void $.prompt.fill({ text: ' '.repeat(times), mode: 'append' }),
+    })
+
+    return {}
   })
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
@@ -2563,6 +2679,9 @@ export const register: Register = (on, options) => {
 
         {now.branch.length > 0 && (
           <Text dimColor>{trail.slice(-4).join(' › ')}</Text>
+        )}
+        {settings.isPressToTalk && !now.isListening && (
+          <Text dimColor>Hold the space bar, with the prompt empty, to talk. Let go to send.</Text>
         )}
         {now.problem !== '' && <Text color="error">{now.problem}</Text>}
         {now.enrol !== null && (

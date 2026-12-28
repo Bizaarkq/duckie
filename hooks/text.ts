@@ -128,6 +128,7 @@ const WHAT =
   '(?:(?:todo|toda|eso|esto|lo ultimo|(?:un|el) resumen|(?:esta|la) charla|lo que (?:hablamos|conversamos|charlamos|dijimos))(?: de)? ?)+'
 const WISH = '(?:podes|puedes|podrias|quiero|quisiera|necesito|vamos a|me gustaria)'
 const HANDED = [
+  new RegExp(`^${LEAD}(?:llevar|pasar|mandar|enviar|meter|agregar|poner)${IT} (?:${THERE})$`),
   new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada|mete|agrega|pone|pon|suma)${IT} (?:\\w+ ){0,3}(?:${THERE})\\b`),
   new RegExp(`\\b(?:lleva|pasa|manda|envia|traslada|mete|agrega|pone|pon|suma)(?:le)? ${WHAT}(?:${THERE})\\b`),
   new RegExp(`\\b${WISH} (?:llevar|pasar|mandar|enviar|meter|agregar|poner|sumar)(?:${IT}|(?: \\w+){1,5}) (?:${THERE})\\b`),

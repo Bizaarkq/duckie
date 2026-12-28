@@ -106,8 +106,8 @@ const helper = async ({ flags = ['--voice-filter'], print = true, hasModel = tru
     await next('listening', 'standby')
   }
   /** Fed in pieces, as a microphone would, so checks run while it talks. */
-  const speak = async (voice, text, seconds = 1.6) => {
-    const bytes = Buffer.alloc(Math.round((seconds + 0.2) * 16_000) * 2)
+  const speak = async (voice, text, seconds = 1.6, silence = 0.2) => {
+    const bytes = Buffer.alloc(Math.round((seconds + silence) * 16_000) * 2)
     for (let i = 0; i < seconds * 16_000; i += 1) bytes.writeInt16LE(voice + text, i * 2)
     for (let i = 0; i < bytes.length; i += 3200) {
       mic.write(bytes.subarray(i, i + 3200))
@@ -240,4 +240,28 @@ test('a learned voice can be forgotten', async () => {
   send({ type: 'forget' })
   await next('forgotten')
   assert.ok(!existsSync(join(home, 'voiceprint.json')))
+})
+
+test('asked to finish, it takes the words still being said and then closes', async () => {
+  const { open, speak, send, next, told } = await helper({ flags: [] })
+  await open(LISTEN)
+  await speak(OWNER, ADD)
+  await next('heard')
+  // No silence after it: the person let go right as they ended.
+  await speak(OWNER, ERASE, 1.6, 0)
+  send({ type: 'finish' })
+  assert.equal((await next('heard')).text, 'Borrá todo')
+  await next('finished')
+  await speak(OWNER, ADD)
+  await sleep(100)
+  assert.equal(told.at(-1).type, 'finished')
+})
+
+test('asked to finish with nothing said, or not open, it says so', async () => {
+  const { open, send, next } = await helper({ flags: [] })
+  send({ type: 'finish' })
+  await next('finished')
+  await open(LISTEN)
+  send({ type: 'finish' })
+  await next('finished')
 })

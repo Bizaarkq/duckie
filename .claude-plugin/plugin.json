@@ -51,7 +51,7 @@
     "pressToTalk": {
       "type": "boolean",
       "title": "Press to talk",
-      "description": "The microphone closes by itself once what you said has gone, to Claude or to the duck. Choose Talk again for your next turn. Off, it stays open for a continuous talk. \"Hands free\" takes precedence.",
+      "description": "Hold the space bar, with the prompt empty, to talk, and let go to send. The Talk option works too: the microphone closes by itself once what you said has gone. Off, it stays open for a continuous talk. \"Hands free\" takes precedence.",
       "default": false
     },
     "voiceFilter": {
