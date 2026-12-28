@@ -151,6 +151,10 @@ Then the pane tells you where they are:
 
 Both work whatever your language is. Single words often transcribe wrong: prefer the phrases. In a side talk you can also type them.
 
+## One turn at a time
+
+By default the microphone stays open for a continuous talk. With other people around, turn on "Press to talk" in `/config`: choose "Talk" (or type `dt`), say what you need, and the microphone closes by itself once your words go. The talk goes on where it was the next time you press. Pauses still do not cut you: working together, your words go after the usual pause, and "wait for me" makes it longer. "Hands free" takes precedence over it.
+
 ## Without touching the keyboard
 
 Turn on "Hands free" in `/config` once, and from then on your voice is enough:

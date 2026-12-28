@@ -75,6 +75,8 @@ const engine = (
     task: [] as string[],
     drafts: [] as string[],
     box: '',
+    /** No request yet in this process: there is none to continue. */
+    isResumed: false,
     aborted: [] as string[],
     /** How each voice helper was started. */
     helpers: [] as string[][],
@@ -133,6 +135,10 @@ const engine = (
   })
   on('model.complete', (_, e) => {
     if (e.from) {
+      if (seen.isResumed) {
+        throw new Error('nothing to read yet')
+      }
+
       seen.whole.push(e.prompt)
 
       return answer(e.prompt)
@@ -2143,4 +2149,75 @@ test('the side talk is handed over however it is asked for', async ($, on) => {
   await clock.settle()
   expect(seen.task).toHaveLength(1)
   expect(seen.task[0]).toMatch(/qué es un mock[\s\S]*Un doble\./)
+})
+
+// ---- One turn at a time ----
+
+const mics = (told: { type: string; on?: boolean }[]) =>
+  told.filter(one => one.type === 'listen').map(one => one.on)
+
+test(
+  'with press to talk, the microphone closes once the words go',
+  { options: { pressToTalk: true } },
+  async ($, on) => {
+    const { seen, clock, hear, say } = await talking($, on, 'Un doble.')
+    await say('Trabajemos juntos')
+    await say('Revisá el login.')
+    await say('Y el logout.')
+    expect(mics(seen.told)).toEqual([true])
+    await clock.advance(4000)
+    await clock.settle()
+    expect(seen.task[0]).toMatch(/Revisá el login\. Y el logout\./)
+    expect(mics(seen.told)).toEqual([true, false])
+
+    // Pressed again, it is still the same talk.
+    const ui = await $.ui.mount(PANE)
+    await ui.press({ key: 'listen' })
+    await hear({ type: 'listening' })
+    await say('Ahora los tests.')
+    await clock.advance(4000)
+    await clock.settle()
+    expect(seen.task[1]).toMatch(/Ahora los tests\./)
+    expect(mics(seen.told)).toEqual([true, false, true, false])
+    await ui.unmount()
+  },
+)
+
+test('with press to talk, a side question closes it too', { options: { pressToTalk: true } }, async ($, on) => {
+  const { seen, say } = await talking($, on, 'Un doble.')
+  await say('¿Qué es un mock?')
+  expect(mics(seen.told)).toEqual([true, false])
+  expect(lastSaid(seen.told)).toBe('Un doble.')
+})
+
+test('without press to talk, or hands free, it stays open', async ($, on) => {
+  const { seen, say } = await talking($, on, 'Un doble.')
+  await say('¿Qué es un mock?')
+  expect(mics(seen.told)).toEqual([true])
+})
+
+test(
+  'hands free wins over press to talk',
+  { options: { pressToTalk: true, ...HANDS_FREE } },
+  async ($, on) => {
+    const { seen, say } = await talking($, on, 'Un doble.')
+    await say('¿Qué es un mock?')
+    expect(mics(seen.told)).not.toContain(false)
+  },
+)
+
+test('right after a resume, the duck reads the saved conversation', async ($, on) => {
+  const { seen, clock } = engine(on, 'Falta la revisión.')
+  on('session.messages', () => ({
+    value: [
+      { role: 'user', text: '¿Qué falta de la 0.26.2?', toolUses: [] },
+      { role: 'assistant', text: 'Falta la revisión de seguridad.', toolUses: [] },
+    ],
+  }) as never)
+  seen.isResumed = true
+  await $.session.start(START)
+  await $.command.run({ ...COMMAND, args: '¿Qué quedó pendiente?' })
+  await clock.advance(1)
+  await clock.settle()
+  expect(seen.forks.at(-1)).toMatch(/Claude: Falta la revisión de seguridad\./)
 })

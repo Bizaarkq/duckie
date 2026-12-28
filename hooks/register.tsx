@@ -43,6 +43,9 @@ const LIGHT = { effort: 'low', maxTokens: 4096 } as const
 // A shorter reply is its own summary: not worth a model call.
 const LONG_REPLY = 400
 const SPEECH_LIMIT_MS = 300_000
+// What a side question reads of a resumed conversation: its latest messages.
+const SAVED_ROWS = 200
+const SAVED_LENGTH = 40_000
 const RELOADED =
   'Duckie was reloaded, which closed the microphone. Press Talk to go on.'
 const NOT_INSTALLED =
@@ -177,6 +180,8 @@ type Settings = {
   minLevel: number
   /** Never needs a key: the microphone rests instead of closing. */
   isHandsFree: boolean
+  /** The microphone closes once what was said has gone. */
+  isPressToTalk: boolean
   /** Only the owner's voice is obeyed. */
   isFiltering: boolean
   isAnimated: boolean
@@ -200,6 +205,8 @@ const settingsFrom = (options: PluginOptions): Settings => ({
   minLevel: Number(options.minLevel) || -45,
   sendPause: (Number(options.sendPause) || 4) * 1000,
   isHandsFree: options.handsFree === true,
+  // With no hands there is nobody to press it again.
+  isPressToTalk: options.pressToTalk === true && options.handsFree !== true,
   isFiltering: options.voiceFilter === true,
   isAnimated: options.animation !== false,
   readsAll: options.fullContext === true,
@@ -975,6 +982,7 @@ const follow = async ($: EngineInterface, text: string, isSure = true) => {
     (isHandover(text) || (aim === 'branch' && order === 'do'))
   ) {
     await pair($)
+    await closeAfterTurn($)
     // Not awaited here or below: the next words must be heard meanwhile.
     void send($, handover(branch, text), text)
   } else if (aim === 'task' && aside !== undefined) {
@@ -1279,6 +1287,11 @@ const sendDraft = async ($: EngineInterface, isTold = true) => {
 
   if (draft !== '') {
     await set($, { draft: '' })
+
+    if (isTold) {
+      await closeAfterTurn($)
+    }
+
     // Not awaited: the next words must be heard meanwhile.
     void send($, draft, draft, isTold)
   }
@@ -1649,6 +1662,17 @@ const deafen = async ($: EngineInterface, isResting = false) => {
   }
 }
 
+/** With press to talk, ends the turn. Unlike `deafen`, the talk goes on as it was. */
+const closeAfterTurn = async ($: EngineInterface) => {
+  if (!settings.isPressToTalk || !(await read($, duck)).isListening) {
+    return
+  }
+
+  await tell($, { type: 'listen', on: false })
+  await update($, live, () => '')
+  await set($, { isListening: false, ears: 'off' })
+}
+
 /** Drops whatever answer is on its way. */
 const forget = () => {
   request += 1
@@ -1830,10 +1854,28 @@ const summarize = async ($: EngineInterface, detail: Detail = settings.detail) =
   }
 }
 
+/** The end of the saved conversation, to follow a prompt; empty when there is none. */
+const savedTalk = async ($: EngineInterface): Promise<string> => {
+  const rows = await $.session.messages({ last: SAVED_ROWS }).catch(() => [])
+
+  if ('deny' in rows) {
+    return ''
+  }
+
+  const talk = rows
+    .filter(one => one.text.trim() !== '')
+    .map(one => `${one.role === 'user' ? 'Person' : 'Claude'}: ${one.text.trim()}`)
+    .join('\n\n')
+    .slice(-SAVED_LENGTH)
+
+  return talk && `\n\nThe end of the conversation so far, newest last:\n${talk}`
+}
+
 const ask = async ($: EngineInterface, said: string) => {
   const question = `${heldQuestion} ${pending} ${said}`.trim()
   forget()
   await release($)
+  await closeAfterTurn($)
   pending = question
   asking = new AbortController()
   const { signal } = asking
@@ -1907,10 +1949,12 @@ const ask = async ($: EngineInterface, said: string) => {
       }
     }
   } catch {
-    // Before the task's first turn there is no conversation to continue.
+    // Before the first turn since the session opened or was resumed, there is no
+    // request to continue: what was saved of it is read instead.
     if (mine === request && answer === '') {
+      const known = `${prompt}${await savedTalk($)}`
       const reply = await $.model
-        .complete({ ...LIGHT, model: await lightModel($), prompt }, { signal })
+        .complete({ ...LIGHT, model: await lightModel($), prompt: known }, { signal })
         .catch(() => undefined)
 
       if (mine === request && reply?.isAnswered) {
@@ -2018,7 +2062,8 @@ const choose = async ($: EngineInterface, key: OptionKey) => {
   if (key === 'stop') {
     await leave($)
   } else if (key === 'listen') {
-    await listen($, true)
+    // Pressed at every turn, a greeting each time would be in the way.
+    await listen($, !settings.isPressToTalk)
   } else if (key === 'send') {
     await sendDraft($)
   } else if (key === 'discard') {
